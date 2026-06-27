@@ -44,6 +44,31 @@ bun run dev
 Open [http://localhost:5173](http://localhost:5173) in your browser to see the web application.
 The API is running at [http://localhost:3000](http://localhost:3000).
 
+## Plane Webhook Receiver
+
+Create `apps/plane-webhook/.env` with:
+
+```bash
+PLANE_WEBHOOK_SECRET=<secret copied from Plane webhook settings>
+PLANE_WEBHOOK_HOST=127.0.0.1
+PLANE_WEBHOOK_PORT=3001
+PLANE_WEBHOOK_LOG_PAYLOADS=false
+```
+
+`PLANE_WEBHOOK_HOST`, `PLANE_WEBHOOK_PORT`, and `PLANE_WEBHOOK_LOG_PAYLOADS` are optional; the defaults are `127.0.0.1`, `3001`, and `false`.
+
+Start the receiver locally with:
+
+```bash
+bun run dev:plane-webhook
+```
+
+Point Cloudflare Tunnel at `http://127.0.0.1:3001` unless you override the host or port.
+
+In Plane workspace settings, create a webhook URL at `https://<your-cloudflare-host>/webhooks/plane`, copy the generated secret into `PLANE_WEBHOOK_SECRET`, and choose the events to send.
+
+Current receiver behavior stops at acknowledgement plus structured logging only. Downstream automation will be added once the business behavior is defined.
+
 ## UI Customization
 
 React web apps in this stack share shadcn/ui primitives through `packages/ui`.

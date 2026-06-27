@@ -15,7 +15,13 @@
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "env": [
+        "PLANE_WEBHOOK_SECRET",
+        "PLANE_WEBHOOK_HOST",
+        "PLANE_WEBHOOK_PORT",
+        "PLANE_WEBHOOK_LOG_PAYLOADS"
+      ]
     },
     "db:push": {
       "cache": false

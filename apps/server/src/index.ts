@@ -7,7 +7,7 @@ new Elysia()
     cors({
       origin: env.CORS_ORIGIN,
       methods: ["GET", "POST", "OPTIONS"],
-    }),
+    })
   )
   .get("/", () => "OK")
   .listen(3000, () => {

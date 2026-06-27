@@ -1,0 +1,27 @@
+{
+  "name": "server",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "build": "tsdown",
+    "check-types": "tsc -b",
+    "compile": "bun build --compile --minify --sourcemap --bytecode ./src/index.ts --outfile server",
+    "dev": "bun run --hot src/index.ts",
+    "start": "bun run dist/index.mjs"
+  },
+  "dependencies": {
+    "@elysiajs/cors": "^1.4.1",
+    "@plane-webhook/db": "workspace:*",
+    "@plane-webhook/env": "workspace:*",
+    "@sinclair/typebox": "^0.34.49",
+    "dotenv": "catalog:",
+    "elysia": "^1.4.28",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@plane-webhook/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "tsdown": "^0.21.9",
+    "typescript": "catalog:"
+  }
+}

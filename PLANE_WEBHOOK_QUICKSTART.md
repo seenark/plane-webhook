@@ -11,10 +11,13 @@ PLANE_WEBHOOK_SECRET=<secret จาก Plane webhook settings>
 PLANE_WEBHOOK_HOST=127.0.0.1
 PLANE_WEBHOOK_PORT=3001
 PLANE_WEBHOOK_LOG_PAYLOADS=true
+PLANE_WEBHOOK_READ_PROJECT_PAGES=true
+PLANE_POSTGRES_DATABASE_URL=<Plane Postgres connection string>
 ```
 
 > ใช้ `PLANE_WEBHOOK_LOG_PAYLOADS=true` เพื่อให้เห็น `data` และ `activity` ใน log
-
+>
+> ถ้าจะอ่าน project pages ให้เปิด `PLANE_WEBHOOK_READ_PROJECT_PAGES=true` เฉพาะตอนที่ receiver ต่อถึง Plane Postgres ได้
 ---
 
 ## 2) เปิด receiver
@@ -114,6 +117,7 @@ field ที่ควรดู:
 
 ถ้าเป้าหมายคือ “Plane ส่งอะไรมา” ให้ focus ที่ `data` และ `activity`
 
+- ถ้าเปิด `PLANE_WEBHOOK_READ_PROJECT_PAGES=true` และ event เป็น issue-created จะมี `plane_project_pages_read` เพิ่มอีกบรรทัดสำหรับ `PROJECT` กับ `BUDGET_TIMELINE`; ถ้าเอกสารไหนไม่มีจะเห็น `found:false` และถือว่าปกติ
 ---
 
 ## 8) ถ้า request ไม่ผ่าน

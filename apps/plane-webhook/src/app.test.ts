@@ -32,6 +32,23 @@ const createSignedRequest = (rawBody: string, event = "issue") =>
     body: rawBody,
   });
 
+const captureStdout = async (run: () => Promise<void>): Promise<string[]> => {
+  const records: string[] = [];
+  const originalWrite = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array): boolean => {
+    records.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+
+  try {
+    await run();
+  } finally {
+    process.stdout.write = originalWrite as typeof process.stdout.write;
+  }
+
+  return records;
+};
+
 const createFakeProjectPagesStore = (
   overrides?: Partial<PlaneProjectPagesStore>
 ): {
@@ -112,6 +129,92 @@ describe("createPlaneWebhookApp", () => {
     });
   });
 
+  it("logs PROJECT and missing BUDGET_TIMELINE documents for issue creation webhooks", async () => {
+    const { listCalls, store, updateCalls } = createFakeProjectPagesStore({
+      listProjectPages: (input) => {
+        listCalls.push(input);
+        return Promise.resolve([
+          {
+            id: "66666666-6666-4666-8666-666666666666",
+            name: "PROJECT",
+            descriptionHtml: "<p>Project plan</p>",
+            descriptionStripped: "Project plan",
+            access: 0,
+            isLocked: false,
+            archivedAt: null,
+            createdAt: "2026-06-28T00:00:00.000Z",
+            updatedAt: "2026-06-28T01:00:00.000Z",
+          },
+          {
+            id: "77777777-7777-4777-8777-777777777777",
+            name: "Unrelated",
+            descriptionHtml: "<p>Ignore me</p>",
+            descriptionStripped: "Ignore me",
+            access: 0,
+            isLocked: false,
+            archivedAt: null,
+            createdAt: "2026-06-28T00:00:00.000Z",
+            updatedAt: "2026-06-28T01:00:00.000Z",
+          },
+        ]);
+      },
+    });
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      projectPagesStore: store,
+    });
+
+    let response: Response | undefined;
+    const stdoutRecords = await captureStdout(async () => {
+      response = await app.handle(createSignedRequest(issueCreatedBody));
+    });
+
+    expect(response?.status).toBe(202);
+    expect(listCalls).toEqual([
+      {
+        projectId: "55555555-5555-4555-8555-555555555555",
+        workspaceSlug: "demo",
+      },
+    ]);
+    expect(updateCalls).toEqual([]);
+
+    const parsedLogs = stdoutRecords
+      .flatMap((record) => record.split("\n"))
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const projectPagesLog = parsedLogs.find(
+      (record) => record.message === "plane_project_pages_read"
+    );
+    const serializedProjectPagesLog = JSON.stringify(projectPagesLog);
+
+    expect(projectPagesLog).toBeDefined();
+    expect(projectPagesLog?.deliveryId).toBe(
+      "44444444-4444-4444-8444-444444444444"
+    );
+    expect(projectPagesLog?.issueId).toBe(
+      "33333333-3333-4333-8333-333333333333"
+    );
+    expect(projectPagesLog?.projectId).toBe(
+      "55555555-5555-4555-8555-555555555555"
+    );
+    expect(projectPagesLog?.workspaceSlug).toBe("demo");
+    expect(serializedProjectPagesLog).toContain(
+      '"targetPageNames":["PROJECT","BUDGET_TIMELINE"]'
+    );
+    expect(serializedProjectPagesLog).toContain(
+      '"documents":[{"name":"PROJECT","found":true,"page":'
+    );
+    expect(serializedProjectPagesLog).toContain(
+      '"descriptionHtml":"<p>Project plan</p>"'
+    );
+    expect(serializedProjectPagesLog).toContain(
+      '"descriptionStripped":"Project plan"'
+    );
+    expect(serializedProjectPagesLog).toContain(
+      '{"name":"BUDGET_TIMELINE","found":false,"page":null}'
+    );
+  });
   it("reads project pages after an issue creation webhook", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
     const app = createPlaneWebhookApp({

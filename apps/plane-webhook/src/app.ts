@@ -30,6 +30,16 @@ type VerifiedWebhookRequest =
       error: WebhookRequestError;
     };
 
+const TARGET_PROJECT_PAGE_NAMES = ["PROJECT", "BUDGET_TIMELINE"] as const;
+
+type TargetProjectPageName = (typeof TARGET_PROJECT_PAGE_NAMES)[number];
+
+interface TargetProjectPageDocument {
+  found: boolean;
+  name: TargetProjectPageName;
+  page: PlaneProjectPage | null;
+}
+
 const writeJsonLog = (record: Record<string, unknown>): void => {
   process.stdout.write(`${JSON.stringify(record)}\n`);
 };
@@ -108,6 +118,19 @@ const createReceivedRecord = (
     : {}),
 });
 
+const selectTargetProjectPageDocuments = (
+  pages: PlaneProjectPage[]
+): TargetProjectPageDocument[] =>
+  TARGET_PROJECT_PAGE_NAMES.map((name) => {
+    const page = pages.find((candidate) => candidate.name === name) ?? null;
+
+    return {
+      name,
+      found: page !== null,
+      page,
+    };
+  });
+
 const logProjectPagesRead = (
   deliveryId: string,
   issueId: string,
@@ -121,8 +144,8 @@ const logProjectPagesRead = (
     issueId,
     projectId,
     workspaceSlug,
-    pageCount: pages.length,
-    pages,
+    targetPageNames: TARGET_PROJECT_PAGE_NAMES,
+    documents: selectTargetProjectPageDocuments(pages),
   });
 };
 

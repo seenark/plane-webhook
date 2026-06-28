@@ -20,6 +20,8 @@ PLANE_WEBHOOK_SECRET=<secret ที่ copy มาจาก Plane webhook settin
 PLANE_WEBHOOK_HOST=127.0.0.1
 PLANE_WEBHOOK_PORT=3001
 PLANE_WEBHOOK_LOG_PAYLOADS=true
+PLANE_WEBHOOK_READ_PROJECT_PAGES=true
+PLANE_POSTGRES_DATABASE_URL=<Plane Postgres connection string>
 ```
 
 ค่าแนะนำสำหรับ manual test:
@@ -27,7 +29,8 @@ PLANE_WEBHOOK_LOG_PAYLOADS=true
 - `PLANE_WEBHOOK_HOST=127.0.0.1` และ `PLANE_WEBHOOK_PORT=3001` ตามค่า default ของ app
 
 > ถ้า `PLANE_WEBHOOK_LOG_PAYLOADS=false` จะเห็นเฉพาะ metadata หลัก และ **จะไม่เห็น** เนื้อหา `data` / `activity`
-
+>
+> เปิด `PLANE_WEBHOOK_READ_PROJECT_PAGES=true` เฉพาะตอนที่ receiver ต่อถึง Plane Postgres ได้เท่านั้น; ถ้ายังไม่พร้อมให้ปล่อยเป็น `false` แล้ว receiver จะ log เฉพาะ metadata ของ webhook ตามเดิม
 ---
 
 ## 2) เปิด receiver บน local
@@ -135,6 +138,23 @@ https://<your-cloudflare-host>/webhooks/plane
 }
 ```
 
+ถ้าเปิด `PLANE_WEBHOOK_READ_PROJECT_PAGES=true` และ webhook เป็น `issue created` จะมี log เพิ่มอีกบรรทัด:
+
+```json
+{
+  "message":"plane_project_pages_read",
+  "deliveryId":"44444444-4444-4444-8444-444444444444",
+  "issueId":"33333333-3333-4333-8333-333333333333",
+  "projectId":"55555555-5555-4555-8555-555555555555",
+  "workspaceSlug":"demo",
+  "targetPageNames":["PROJECT","BUDGET_TIMELINE"],
+  "documents":[
+    {"name":"PROJECT","found":true,"page":{"name":"PROJECT","descriptionStripped":"..."}},
+    {"name":"BUDGET_TIMELINE","found":false,"page":null}
+  ]
+}
+```
+
 ความหมายของ field หลัก:
 - `deliveryId` = ค่า `X-Plane-Delivery` ของ request นี้
 - `event` = event type จาก payload เช่น `issue`, `project`, `cycle`
@@ -149,7 +169,7 @@ https://<your-cloudflare-host>/webhooks/plane
 - receiver ตัวนี้ **ไม่ได้ log raw headers ทั้งหมด**
 - แต่ metadata สำคัญจาก header/payload ที่ใช้จริงจะสะท้อนออกมาใน log เช่น `deliveryId`, `event`
 - ถ้าอยากดูเนื้อหา resource ที่ Plane ส่งมา ให้ดูใน `data` และ `activity`
-
+- ใน `plane_project_pages_read`, `found:false` และ `page:null` คือผลปกติเมื่อ project นั้นยังไม่มี document ชื่อนั้น; webhook ยังตอบ `202` ตามเดิม
 ---
 
 ## 8) สิ่งที่ถือว่า “ผ่าน”

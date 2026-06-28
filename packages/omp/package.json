@@ -1,0 +1,21 @@
+{
+  "name": "@plane-webhook/omp",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./plane-webhook": "./src/plane-webhook.ts"
+  },
+  "scripts": {
+    "check-types": "tsc -b",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@oh-my-pi/pi-coding-agent": "^16.2.2"
+  },
+  "devDependencies": {
+    "@plane-webhook/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,5 +1,6 @@
 import { env } from "@plane-webhook/env/plane-webhook";
 import { createPlaneProjectPagesStore } from "@plane-webhook/plane-postgres";
+import { createOmpPlaneWebhookRunner } from "@plane-webhook/omp";
 import { createPlaneWebhookApp } from "./app";
 
 const store = env.PLANE_WEBHOOK_READ_PROJECT_PAGES
@@ -15,6 +16,10 @@ const store = env.PLANE_WEBHOOK_READ_PROJECT_PAGES
       });
     })()
   : undefined;
+
+const ompRunner = createOmpPlaneWebhookRunner({
+  cwd: process.cwd(),
+});
 
 let isShuttingDown = false;
 
@@ -41,6 +46,7 @@ const app = createPlaneWebhookApp({
   secret: env.PLANE_WEBHOOK_SECRET,
   logPayloads: env.PLANE_WEBHOOK_LOG_PAYLOADS,
   projectPagesStore: store,
+  ompRunner,
 });
 
 app.listen(

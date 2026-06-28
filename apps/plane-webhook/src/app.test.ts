@@ -48,6 +48,11 @@ const captureStdout = async (run: () => Promise<void>): Promise<string[]> => {
 
   return records;
 };
+const parseStdoutRecords = (records: string[]): Record<string, unknown>[] =>
+  records
+    .flatMap((record) => record.split("\n"))
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
 
 const createFakeProjectPagesStore = (
   overrides?: Partial<PlaneProjectPagesStore>
@@ -128,6 +133,137 @@ describe("createPlaneWebhookApp", () => {
       action: "created",
     });
   });
+  it("rejects non-JSON webhook requests", async () => {
+    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+
+    const response = await app.handle(
+      new Request("http://localhost/webhooks/plane", {
+        method: "POST",
+        headers: {
+          "content-type": "text/plain",
+        },
+        body: issueCreatedBody,
+      })
+    );
+
+    expect(response.status).toBe(415);
+    expect(await response.json()).toEqual({
+      error: "unsupported_media_type",
+    });
+  });
+
+  it("rejects webhook requests without x-plane-delivery", async () => {
+    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+
+    const response = await app.handle(
+      new Request("http://localhost/webhooks/plane", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-plane-event": "issue",
+          "x-plane-signature": createPlaneSignature(issueCreatedBody, secret),
+        },
+        body: issueCreatedBody,
+      })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "missing_delivery_id",
+    });
+  });
+
+  it("rejects webhook requests without x-plane-event", async () => {
+    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+
+    const response = await app.handle(
+      new Request("http://localhost/webhooks/plane", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-plane-delivery": "44444444-4444-4444-8444-444444444444",
+          "x-plane-signature": createPlaneSignature(issueCreatedBody, secret),
+        },
+        body: issueCreatedBody,
+      })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: "missing_event_header",
+    });
+  });
+
+  it("rejects signed webhook requests with invalid JSON bodies", async () => {
+    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+    const rawBody = "{";
+
+    const response = await app.handle(
+      new Request("http://localhost/webhooks/plane", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-plane-delivery": "44444444-4444-4444-8444-444444444444",
+          "x-plane-event": "issue",
+          "x-plane-signature": createPlaneSignature(rawBody, secret),
+        },
+        body: rawBody,
+      })
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_json" });
+  });
+
+  it("logs plane_webhook_received without payload fields when logPayloads is false", async () => {
+    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+
+    const stdoutRecords = await captureStdout(async () => {
+      await app.handle(createSignedRequest(issueCreatedBody));
+    });
+    const receivedLog = parseStdoutRecords(stdoutRecords).find(
+      (record) => record.message === "plane_webhook_received"
+    );
+
+    expect(receivedLog).toEqual({
+      message: "plane_webhook_received",
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      event: "issue",
+      action: "created",
+      webhookId: "11111111-1111-4111-8111-111111111111",
+      workspaceId: "22222222-2222-4222-8222-222222222222",
+      workspaceSlug: "demo",
+    });
+    expect(receivedLog).not.toHaveProperty("data");
+    expect(receivedLog).not.toHaveProperty("activity");
+  });
+
+  it("logs plane_webhook_received with payload fields when logPayloads is true", async () => {
+    const app = createPlaneWebhookApp({ secret, logPayloads: true });
+
+    const stdoutRecords = await captureStdout(async () => {
+      await app.handle(createSignedRequest(issueCreatedBody));
+    });
+    const receivedLog = parseStdoutRecords(stdoutRecords).find(
+      (record) => record.message === "plane_webhook_received"
+    );
+    const parsedBody = JSON.parse(issueCreatedBody) as {
+      activity: unknown;
+      data: unknown;
+    };
+
+    expect(receivedLog).toEqual({
+      message: "plane_webhook_received",
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      event: "issue",
+      action: "created",
+      webhookId: "11111111-1111-4111-8111-111111111111",
+      workspaceId: "22222222-2222-4222-8222-222222222222",
+      workspaceSlug: "demo",
+      data: parsedBody.data,
+      activity: parsedBody.activity,
+    });
+  });
 
   it("logs PROJECT and missing BUDGET_TIMELINE documents for issue creation webhooks", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore({
@@ -179,10 +315,7 @@ describe("createPlaneWebhookApp", () => {
     ]);
     expect(updateCalls).toEqual([]);
 
-    const parsedLogs = stdoutRecords
-      .flatMap((record) => record.split("\n"))
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const parsedLogs = parseStdoutRecords(stdoutRecords);
     const projectPagesLog = parsedLogs.find(
       (record) => record.message === "plane_project_pages_read"
     );
@@ -254,9 +387,20 @@ describe("createPlaneWebhookApp", () => {
       activity: { field: null },
     });
 
-    const response = await app.handle(createSignedRequest(rawBody));
+    let response: Response | undefined;
+    const stdoutRecords = await captureStdout(async () => {
+      response = await app.handle(createSignedRequest(rawBody));
+    });
+    const skippedLog = parseStdoutRecords(stdoutRecords).find(
+      (record) => record.message === "plane_project_pages_skipped"
+    );
 
-    expect(response.status).toBe(202);
+    expect(response?.status).toBe(202);
+    expect(skippedLog).toEqual({
+      message: "plane_project_pages_skipped",
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      reason: "missing_issue_project_context",
+    });
     expect(listCalls).toEqual([]);
     expect(updateCalls).toEqual([]);
   });
@@ -274,7 +418,103 @@ describe("createPlaneWebhookApp", () => {
       projectPagesStore: store,
     });
 
-    const response = await app.handle(createSignedRequest(issueCreatedBody));
+    let response: Response | undefined;
+    const stdoutRecords = await captureStdout(async () => {
+      response = await app.handle(createSignedRequest(issueCreatedBody));
+    });
+    const failedLog = parseStdoutRecords(stdoutRecords).find(
+      (record) => record.message === "plane_project_pages_read_failed"
+    );
+
+    expect(response?.status).toBe(202);
+    expect(failedLog).toEqual({
+      message: "plane_project_pages_read_failed",
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      projectId: "55555555-5555-4555-8555-555555555555",
+      workspaceSlug: "demo",
+      error: "database unavailable",
+    });
+    expect(listCalls).toEqual([
+      {
+        projectId: "55555555-5555-4555-8555-555555555555",
+        workspaceSlug: "demo",
+      },
+    ]);
+    expect(updateCalls).toEqual([]);
+  });
+
+  it("does not read project pages for non-issue events", async () => {
+    const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      projectPagesStore: store,
+    });
+    const rawBody = JSON.stringify({
+      event: "project",
+      action: "created",
+      webhook_id: "11111111-1111-4111-8111-111111111111",
+      workspace_id: "22222222-2222-4222-8222-222222222222",
+      workspace_slug: "demo",
+      data: { id: "33333333-3333-4333-8333-333333333333" },
+      activity: { field: null },
+    });
+
+    const response = await app.handle(createSignedRequest(rawBody, "project"));
+
+    expect(response.status).toBe(202);
+    expect(listCalls).toEqual([]);
+    expect(updateCalls).toEqual([]);
+  });
+
+  it("does not read project pages for issue actions other than create or created", async () => {
+    const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      projectPagesStore: store,
+    });
+    const rawBody = JSON.stringify({
+      event: "issue",
+      action: "updated",
+      webhook_id: "11111111-1111-4111-8111-111111111111",
+      workspace_id: "22222222-2222-4222-8222-222222222222",
+      workspace_slug: "demo",
+      data: {
+        id: "33333333-3333-4333-8333-333333333333",
+        project_id: "55555555-5555-4555-8555-555555555555",
+      },
+      activity: { field: null },
+    });
+
+    const response = await app.handle(createSignedRequest(rawBody));
+
+    expect(response.status).toBe(202);
+    expect(listCalls).toEqual([]);
+    expect(updateCalls).toEqual([]);
+  });
+
+  it("accepts issue create action and reads project pages", async () => {
+    const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      projectPagesStore: store,
+    });
+    const rawBody = JSON.stringify({
+      event: "issue",
+      action: "create",
+      webhook_id: "11111111-1111-4111-8111-111111111111",
+      workspace_id: "22222222-2222-4222-8222-222222222222",
+      workspace_slug: "demo",
+      data: {
+        id: "33333333-3333-4333-8333-333333333333",
+        project_id: "55555555-5555-4555-8555-555555555555",
+      },
+      activity: { field: null },
+    });
+
+    const response = await app.handle(createSignedRequest(rawBody));
 
     expect(response.status).toBe(202);
     expect(listCalls).toEqual([

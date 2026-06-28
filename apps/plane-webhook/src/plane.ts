@@ -1,5 +1,9 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import {
+  readVerifiedJsonWebhookRequest,
+  type VerifiedJsonWebhookRequest,
+} from "./webhook-request";
 
 const PLANE_SIGNATURE_REGEX = /^[0-9a-f]{64}$/i;
 
@@ -87,3 +91,17 @@ export const verifyPlaneSignature = (
 
   return timingSafeEqual(actualBuffer, expectedBuffer);
 };
+
+export const readVerifiedPlaneWebhookRequest = (
+  request: Request,
+  secret: string
+): Promise<VerifiedJsonWebhookRequest<PlaneWebhookEnvelope>> =>
+  readVerifiedJsonWebhookRequest({
+    request,
+    secret,
+    deliveryHeaderName: "x-plane-delivery",
+    eventHeaderName: "x-plane-event",
+    signatureHeaderName: "x-plane-signature",
+    schema: planeWebhookEnvelopeSchema,
+    verifySignature: verifyPlaneSignature,
+  });

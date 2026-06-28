@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import {
   createOmpPlaneWebhookRunner,
-  type OmpPlaneWebhookRunInput,
   type OmpPlaneWebhookSessionFactory,
 } from "./index";
+import type { OmpPlaneWebhookRunInput } from "./plane-webhook";
 
 const runInput: OmpPlaneWebhookRunInput = {
   deliveryId: "44444444-4444-4444-8444-444444444444",
@@ -27,15 +27,16 @@ describe("createOmpPlaneWebhookRunner", () => {
     const prompts: string[] = [];
     let disposed = false;
 
-    const createSession: OmpPlaneWebhookSessionFactory = async () => {
+    const createSession: OmpPlaneWebhookSessionFactory = () => {
       let listener: ((event: unknown) => void) | undefined;
 
-      return {
+      return Promise.resolve({
         session: {
-          dispose: async () => {
+          dispose: () => {
             disposed = true;
+            return Promise.resolve();
           },
-          prompt: async (text: string) => {
+          prompt: (text: string) => {
             prompts.push(text);
             listener?.({
               type: "message_update",
@@ -44,7 +45,7 @@ describe("createOmpPlaneWebhookRunner", () => {
                 delta: "ack",
               },
             });
-            return true;
+            return Promise.resolve(true);
           },
           subscribe: (next) => {
             listener = next as (event: unknown) => void;
@@ -53,7 +54,7 @@ describe("createOmpPlaneWebhookRunner", () => {
             };
           },
         },
-      };
+      });
     };
 
     const result = await createOmpPlaneWebhookRunner({ createSession }).run(
@@ -62,24 +63,26 @@ describe("createOmpPlaneWebhookRunner", () => {
 
     expect(result).toEqual({ promptAccepted: true, text: "ack" });
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain("Delivery ID: 44444444-4444-4444-8444-444444444444");
+    expect(prompts[0]).toContain(
+      "Delivery ID: 44444444-4444-4444-8444-444444444444"
+    );
     expect(disposed).toBe(true);
   });
 
   it("disposes the session and rethrows prompt errors", async () => {
     let disposed = false;
 
-    const createSession: OmpPlaneWebhookSessionFactory = async () => ({
-      session: {
-        dispose: async () => {
-          disposed = true;
+    const createSession: OmpPlaneWebhookSessionFactory = () =>
+      Promise.resolve({
+        session: {
+          dispose: () => {
+            disposed = true;
+            return Promise.resolve();
+          },
+          prompt: () => Promise.reject(new Error("model failed")),
+          subscribe: () => () => undefined,
         },
-        prompt: async () => {
-          throw new Error("model failed");
-        },
-        subscribe: () => () => {},
-      },
-    });
+      });
 
     await expect(
       createOmpPlaneWebhookRunner({ createSession }).run(runInput)

@@ -4,14 +4,17 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./plane-webhook": "./src/plane-webhook.ts"
+    "./plane-webhook": "./src/plane-webhook.ts",
+    "./plane-tools": "./src/plane-tools.ts"
   },
   "scripts": {
     "check-types": "tsc -b",
     "test": "bun test"
   },
   "dependencies": {
-    "@oh-my-pi/pi-coding-agent": "^16.2.2"
+    "@oh-my-pi/pi-coding-agent": "^16.2.2",
+    "@plane-webhook/plane-postgres": "workspace:*",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@plane-webhook/config": "workspace:*",

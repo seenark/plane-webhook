@@ -122,6 +122,8 @@
       "name": "@plane-webhook/omp",
       "dependencies": {
         "@oh-my-pi/pi-coding-agent": "^16.2.2",
+        "@plane-webhook/plane-postgres": "workspace:*",
+        "zod": "catalog:",
       },
       "devDependencies": {
         "@plane-webhook/config": "workspace:*",

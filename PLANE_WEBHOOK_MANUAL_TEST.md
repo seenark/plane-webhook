@@ -22,6 +22,8 @@ PLANE_WEBHOOK_PORT=3001
 PLANE_WEBHOOK_LOG_PAYLOADS=true
 PLANE_WEBHOOK_READ_PROJECT_PAGES=true
 PLANE_POSTGRES_DATABASE_URL=<Plane Postgres connection string>
+PLANE_API_BASE_URL=https://plane.codesook.dev
+PLANE_API_KEY=<Plane API key>
 ```
 
 ค่าแนะนำสำหรับ manual test:

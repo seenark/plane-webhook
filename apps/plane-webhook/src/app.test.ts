@@ -149,12 +149,12 @@ describe("createPlaneWebhookApp", () => {
     });
     const calls: unknown[] = [];
     const ompRunner = {
-      run: async (input: unknown) => {
+      run: (input: unknown) => {
         calls.push(input);
-        return {
+        return Promise.resolve({
           promptAccepted: true,
           text: "ack",
-        };
+        });
       },
     };
     const app = createPlaneWebhookApp({
@@ -214,27 +214,39 @@ describe("createPlaneWebhookApp", () => {
     ).toBe(true);
   });
 
-  it("starts OMP for agent actor deliveries", async () => {
+  it("starts OMP for agent assignee deliveries without an @agent mention", async () => {
     const rawBody = JSON.stringify({
       event: "issue",
       action: "created",
       webhook_id: "11111111-1111-4111-8111-111111111111",
       workspace_id: "22222222-2222-4222-8222-222222222222",
-      workspace_slug: "demo",
-      data: { id: "33333333-3333-4333-8333-333333333333" },
-      activity: { actor: { display_name: "agent" } },
+      workspace_slug: null,
+      data: {
+        id: "33333333-3333-4333-8333-333333333333",
+        description_stripped: "say hi",
+        assignees: [
+          {
+            id: "853c53cb-c698-4791-b809-6a8750420af7",
+            first_name: "agent",
+            last_name: "",
+            email: "agent@a.com",
+            display_name: "agent",
+          },
+        ],
+      },
+      activity: { actor: { display_name: "a" } },
     });
     const calls: unknown[] = [];
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       ompRunner: {
-        run: async (input: unknown) => {
+        run: (input: unknown) => {
           calls.push(input);
-          return {
+          return Promise.resolve({
             promptAccepted: true,
             text: "ack",
-          };
+          });
         },
       },
     });
@@ -242,14 +254,70 @@ describe("createPlaneWebhookApp", () => {
     const response = await app.handle(createSignedRequest(rawBody));
 
     expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({
+      ok: true,
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      event: "issue",
+      action: "created",
+      omp: {
+        requested: true,
+        started: true,
+        textLength: 3,
+      },
+    });
     expect(calls).toEqual([
       expect.objectContaining({
         decision: {
           matched: true,
-          reasons: ["agent_actor"],
+          reasons: ["agent_assignee"],
         },
       }),
     ]);
+  });
+
+  it("logs a temporary no-trigger debug record for deliveries without an @agent mention or agent assignee", async () => {
+    const rawBody = JSON.stringify({
+      event: "issue",
+      action: "created",
+      webhook_id: "11111111-1111-4111-8111-111111111111",
+      workspace_id: "22222222-2222-4222-8222-222222222222",
+      workspace_slug: null,
+      data: {
+        id: "33333333-3333-4333-8333-333333333333",
+        description_stripped: "say hi",
+        assignees: [
+          {
+            id: "99999999-9999-4999-8999-999999999999",
+            first_name: "a",
+            email: "a@a.com",
+            display_name: "a",
+          },
+        ],
+      },
+      activity: { actor: { display_name: "agent" } },
+    });
+    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+
+    let response: Response | undefined;
+    const stdoutRecords = await captureStdout(async () => {
+      response = await app.handle(createSignedRequest(rawBody));
+    });
+    const parsedLogs = parseStdoutRecords(stdoutRecords);
+
+    expect(response?.status).toBe(202);
+    expect(await response?.json()).toEqual({
+      ok: true,
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      event: "issue",
+      action: "created",
+    });
+    expect(parsedLogs).toContainEqual({
+      message: "plane_webhook_omp_not_triggered_debug",
+      deliveryId: "44444444-4444-4444-8444-444444444444",
+      event: "issue",
+      action: "created",
+      reason: "no_agent_mention_or_agent_assignee",
+    });
   });
 
   it("acknowledges webhook delivery when OMP startup fails", async () => {
@@ -269,9 +337,7 @@ describe("createPlaneWebhookApp", () => {
       secret,
       logPayloads: false,
       ompRunner: {
-        run: async () => {
-          throw new Error("omp unavailable");
-        },
+        run: () => Promise.reject(new Error("omp unavailable")),
       },
     });
 

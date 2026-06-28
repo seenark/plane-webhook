@@ -8,7 +8,7 @@ export interface PlaneWebhookAgentTriggerEnvelope {
   workspace_slug?: string | null;
 }
 
-export type PlaneWebhookOmpStartReason = "agent_mention" | "agent_actor";
+export type PlaneWebhookOmpStartReason = "agent_mention" | "agent_assignee";
 
 export interface PlaneWebhookOmpStartDecision {
   matched: boolean;
@@ -39,13 +39,24 @@ export interface OmpPlaneWebhookRunner {
 
 const AGENT_MENTION_REGEX = /(^|[^\p{L}\p{N}_])@agent(?=$|[^\p{L}\p{N}_-])/iu;
 
-const ACTOR_KEYS: Record<string, true> = {
-  name: true,
+const ASSIGNEE_AGENT_KEYS: Record<string, true> = {
   display_name: true,
   displayName: true,
+  first_name: true,
+  firstName: true,
+  name: true,
   username: true,
-  type: true,
 };
+
+const NO_TRIGGER_DECISION: PlaneWebhookOmpStartDecision = {
+  matched: false,
+  reasons: [],
+};
+
+interface PlaneWebhookTriggerFlags {
+  hasAssignee: boolean;
+  hasMention: boolean;
+}
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   if (typeof value !== "object" || value === null) {
@@ -58,9 +69,14 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
 
 const normalize = (value: string): string => value.trim().toLowerCase();
 
-const isAgentActorValue = (value: unknown): boolean => {
+const isAgentEmail = (value: string): boolean => {
+  const [localPart] = value.split("@", 1);
+  return normalize(localPart ?? "") === "agent";
+};
+
+const isAgentAssigneeValue = (value: unknown): boolean => {
   if (typeof value === "string") {
-    return normalize(value) === "agent";
+    return normalize(value) === "agent" || isAgentEmail(value);
   }
 
   if (!isPlainObject(value)) {
@@ -74,11 +90,11 @@ const isAgentActorValue = (value: unknown): boolean => {
 
     const normalizedValue = normalize(nestedValue);
 
-    if (ACTOR_KEYS[key] && normalizedValue === "agent") {
+    if (ASSIGNEE_AGENT_KEYS[key] && normalizedValue === "agent") {
       return true;
     }
 
-    if (key === "email" && normalizedValue === "agent@agent") {
+    if (key === "email" && isAgentEmail(nestedValue)) {
       return true;
     }
   }
@@ -86,84 +102,20 @@ const isAgentActorValue = (value: unknown): boolean => {
   return false;
 };
 
-const isActorKey = (key: string): boolean =>
-  key === "actor" || key.endsWith("_actor");
+const isAssigneesKey = (key: string): boolean => key === "assignees";
 
-const scanForTriggers = (
-  value: unknown,
-  seen: WeakSet<object>
-): PlaneWebhookOmpStartDecision => {
-  if (typeof value === "string") {
-    const hasMention = AGENT_MENTION_REGEX.test(value);
-    return {
-      matched: hasMention,
-      reasons: hasMention ? ["agent_mention"] : [],
-    };
-  }
-
-  if (Array.isArray(value)) {
-    let hasMention = false;
-    let hasActor = false;
-
-    for (const item of value) {
-      const decision = scanForTriggers(item, seen);
-      hasMention ||= decision.reasons.includes("agent_mention");
-      hasActor ||= decision.reasons.includes("agent_actor");
-    }
-
-    const reasons: PlaneWebhookOmpStartReason[] = [];
-
-    if (hasMention) {
-      reasons.push("agent_mention");
-    }
-
-    if (hasActor) {
-      reasons.push("agent_actor");
-    }
-
-    return {
-      matched: reasons.length > 0,
-      reasons,
-    };
-  }
-
-  if (!isPlainObject(value)) {
-    return {
-      matched: false,
-      reasons: [],
-    };
-  }
-
-  if (seen.has(value)) {
-    return {
-      matched: false,
-      reasons: [],
-    };
-  }
-
-  seen.add(value);
-
-  let hasMention = false;
-  let hasActor = false;
-
-  for (const [key, nestedValue] of Object.entries(value)) {
-    if (!hasActor && isActorKey(key) && isAgentActorValue(nestedValue)) {
-      hasActor = true;
-    }
-
-    const decision = scanForTriggers(nestedValue, seen);
-    hasMention ||= decision.reasons.includes("agent_mention");
-    hasActor ||= decision.reasons.includes("agent_actor");
-  }
-
+const createDecision = ({
+  hasAssignee,
+  hasMention,
+}: PlaneWebhookTriggerFlags): PlaneWebhookOmpStartDecision => {
   const reasons: PlaneWebhookOmpStartReason[] = [];
 
   if (hasMention) {
     reasons.push("agent_mention");
   }
 
-  if (hasActor) {
-    reasons.push("agent_actor");
+  if (hasAssignee) {
+    reasons.push("agent_assignee");
   }
 
   return {
@@ -172,34 +124,82 @@ const scanForTriggers = (
   };
 };
 
+const mergeDecisionFlags = (
+  flags: PlaneWebhookTriggerFlags,
+  decision: PlaneWebhookOmpStartDecision
+): void => {
+  flags.hasMention ||= decision.reasons.includes("agent_mention");
+  flags.hasAssignee ||= decision.reasons.includes("agent_assignee");
+};
+
+const scanAssigneeValue = (value: unknown): boolean => {
+  if (Array.isArray(value)) {
+    return value.some(isAgentAssigneeValue);
+  }
+
+  return isAgentAssigneeValue(value);
+};
+
+const scanForTriggers = (
+  value: unknown,
+  seen: WeakSet<object>
+): PlaneWebhookOmpStartDecision => {
+  if (typeof value === "string") {
+    return createDecision({
+      hasMention: AGENT_MENTION_REGEX.test(value),
+      hasAssignee: false,
+    });
+  }
+
+  if (Array.isArray(value)) {
+    const flags: PlaneWebhookTriggerFlags = {
+      hasMention: false,
+      hasAssignee: false,
+    };
+
+    for (const item of value) {
+      mergeDecisionFlags(flags, scanForTriggers(item, seen));
+    }
+
+    return createDecision(flags);
+  }
+
+  if (!isPlainObject(value) || seen.has(value)) {
+    return NO_TRIGGER_DECISION;
+  }
+
+  seen.add(value);
+
+  const flags: PlaneWebhookTriggerFlags = {
+    hasMention: false,
+    hasAssignee: false,
+  };
+
+  for (const [key, nestedValue] of Object.entries(value)) {
+    if (!flags.hasAssignee && isAssigneesKey(key)) {
+      flags.hasAssignee = scanAssigneeValue(nestedValue);
+    }
+
+    mergeDecisionFlags(flags, scanForTriggers(nestedValue, seen));
+  }
+
+  return createDecision(flags);
+};
+
 export const shouldStartOmpForPlaneWebhook = (
   envelope: PlaneWebhookAgentTriggerEnvelope
 ): PlaneWebhookOmpStartDecision => {
-  const seen = new WeakSet<object>();
-  const roots = [envelope.data, envelope.activity];
-  let hasMention = false;
-  let hasActor = false;
-
-  for (const root of roots) {
-    const decision = scanForTriggers(root, seen);
-    hasMention ||= decision.reasons.includes("agent_mention");
-    hasActor ||= decision.reasons.includes("agent_actor");
-  }
-
-  const reasons: PlaneWebhookOmpStartReason[] = [];
-
-  if (hasMention) {
-    reasons.push("agent_mention");
-  }
-
-  if (hasActor) {
-    reasons.push("agent_actor");
-  }
-
-  return {
-    matched: reasons.length > 0,
-    reasons,
+  const flags: PlaneWebhookTriggerFlags = {
+    hasMention: false,
+    hasAssignee: false,
   };
+  const seen = new WeakSet<object>();
+
+  for (const root of [envelope.data, envelope.activity]) {
+    mergeDecisionFlags(flags, scanForTriggers(root, seen));
+  }
+
+  return createDecision(flags);
 };
 
 export const createPlaneWebhookOmpPrompt = ({
@@ -221,7 +221,7 @@ export const createPlaneWebhookOmpPrompt = ({
     "A Plane webhook matched the temporary @agent bootstrap trigger.",
     `Delivery ID: ${deliveryId}`,
     `Trigger reasons: ${decision.reasons.join(", ")}`,
-    "For now, acknowledge the event and summarize what work appears to be requested. Do not modify files, call external services, or spawn subagents.",
+    "Acknowledge the event, summarize what work appears to be requested, and use the configured Plane tools when more Plane context is needed. Do not modify repository files or spawn subagents. Only use write-capable Plane tools when the webhook explicitly asks for a Plane mutation.",
     "Plane webhook envelope:",
     JSON.stringify(redactedEnvelope, null, 2),
   ].join("\n\n");

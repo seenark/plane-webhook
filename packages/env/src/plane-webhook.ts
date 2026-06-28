@@ -21,6 +21,8 @@ export const env = createEnv({
       .default("false")
       .transform((value) => value === "true"),
     PLANE_POSTGRES_DATABASE_URL: z.url().optional(),
+    PLANE_API_BASE_URL: z.url().optional(),
+    PLANE_API_KEY: z.string().min(1).optional(),
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("development"),

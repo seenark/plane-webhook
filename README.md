@@ -53,6 +53,13 @@ PLANE_WEBHOOK_SECRET=<secret copied from Plane webhook settings>
 PLANE_WEBHOOK_HOST=127.0.0.1
 PLANE_WEBHOOK_PORT=3001
 PLANE_WEBHOOK_LOG_PAYLOADS=false
+
+# Optional: enables OMP's generic Plane /api/v1 tool
+PLANE_API_BASE_URL=https://plane.codesook.dev
+PLANE_API_KEY=<Plane API key>
+
+# Optional: enables OMP project-page tools; also enables automatic page logging only when PLANE_WEBHOOK_READ_PROJECT_PAGES=true
+PLANE_POSTGRES_DATABASE_URL=<Plane Postgres connection string>
 ```
 
 `PLANE_WEBHOOK_HOST`, `PLANE_WEBHOOK_PORT`, and `PLANE_WEBHOOK_LOG_PAYLOADS` are optional; the defaults are `127.0.0.1`, `3001`, and `false`.

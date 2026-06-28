@@ -1,6 +1,7 @@
 import {
-  shouldStartOmpForPlaneWebhook,
+  type OmpPlaneWebhookRunInput,
   type OmpPlaneWebhookRunner,
+  shouldStartOmpForPlaneWebhook,
 } from "@plane-webhook/omp/plane-webhook";
 import type { PlaneProjectPagesStore } from "@plane-webhook/plane-postgres";
 import { Elysia } from "elysia";
@@ -14,6 +15,124 @@ export interface PlaneWebhookAppOptions {
   projectPagesStore?: PlaneProjectPagesStore;
   secret: string;
 }
+type PlaneWebhookOmpResponse =
+  | { requested: false }
+  | { requested: true; started: boolean; textLength?: number };
+
+const writePlaneWebhookCalledDebug = ({
+  action,
+  deliveryId,
+  event,
+  ompMatched,
+  ompReasons,
+}: {
+  action: string;
+  deliveryId: string;
+  event: string;
+  ompMatched: boolean;
+  ompReasons: string[];
+}): void => {
+  writeJsonLog({
+    message: "plane_webhook_called_debug",
+    deliveryId,
+    event,
+    action,
+    ompMatched,
+    ompReasons,
+  });
+};
+
+const writePlaneWebhookNotTriggeredDebug = ({
+  action,
+  deliveryId,
+  event,
+}: {
+  action: string;
+  deliveryId: string;
+  event: string;
+}): void => {
+  writeJsonLog({
+    message: "plane_webhook_omp_not_triggered_debug",
+    deliveryId,
+    event,
+    action,
+    reason: "no_agent_mention_or_agent_assignee",
+  });
+};
+
+const runOmpForWebhook = async ({
+  decision,
+  deliveryId,
+  envelope,
+  runner,
+}: OmpPlaneWebhookRunInput & {
+  runner?: OmpPlaneWebhookRunner;
+}): Promise<PlaneWebhookOmpResponse> => {
+  writePlaneWebhookCalledDebug({
+    deliveryId,
+    event: envelope.event,
+    action: envelope.action,
+    ompMatched: decision.matched,
+    ompReasons: decision.reasons,
+  });
+
+  if (!decision.matched) {
+    writePlaneWebhookNotTriggeredDebug({
+      deliveryId,
+      event: envelope.event,
+      action: envelope.action,
+    });
+    return { requested: false };
+  }
+
+  writeJsonLog({
+    message: "plane_webhook_omp_start_requested",
+    deliveryId,
+    reasons: decision.reasons,
+  });
+
+  if (!runner) {
+    writeJsonLog({
+      message: "plane_webhook_omp_skipped",
+      deliveryId,
+      reason: "runner_not_configured",
+    });
+
+    return { requested: true, started: false };
+  }
+
+  try {
+    const result = await runner.run({
+      deliveryId,
+      envelope,
+      decision,
+    });
+
+    writeJsonLog({
+      message: "plane_webhook_omp_completed",
+      deliveryId,
+      promptAccepted: result.promptAccepted,
+      textLength: result.text.length,
+      ...(result.modelFallbackMessage
+        ? { modelFallbackMessage: result.modelFallbackMessage }
+        : {}),
+    });
+
+    return {
+      requested: true,
+      started: result.promptAccepted,
+      textLength: result.text.length,
+    };
+  } catch (error) {
+    writeJsonLog({
+      message: "plane_webhook_omp_failed",
+      deliveryId,
+      error: error instanceof Error ? error.message : "unknown_error",
+    });
+
+    return { requested: true, started: false };
+  }
+};
 
 export const createPlaneWebhookApp = (options: PlaneWebhookAppOptions) =>
   new Elysia()
@@ -43,61 +162,12 @@ export const createPlaneWebhookApp = (options: PlaneWebhookAppOptions) =>
           })
         );
         const ompDecision = shouldStartOmpForPlaneWebhook(envelope);
-        let ompResponse:
-          | { requested: false }
-          | { requested: true; started: boolean; textLength?: number } = {
-          requested: false,
-        };
-
-        if (ompDecision.matched) {
-          writeJsonLog({
-            message: "plane_webhook_omp_start_requested",
-            deliveryId,
-            reasons: ompDecision.reasons,
-          });
-
-          if (options.ompRunner) {
-            try {
-              const result = await options.ompRunner.run({
-                deliveryId,
-                envelope,
-                decision: ompDecision,
-              });
-
-              writeJsonLog({
-                message: "plane_webhook_omp_completed",
-                deliveryId,
-                promptAccepted: result.promptAccepted,
-                textLength: result.text.length,
-                ...(result.modelFallbackMessage
-                  ? { modelFallbackMessage: result.modelFallbackMessage }
-                  : {}),
-              });
-
-              ompResponse = {
-                requested: true,
-                started: result.promptAccepted,
-                textLength: result.text.length,
-              };
-            } catch (error) {
-              writeJsonLog({
-                message: "plane_webhook_omp_failed",
-                deliveryId,
-                error: error instanceof Error ? error.message : "unknown_error",
-              });
-
-              ompResponse = { requested: true, started: false };
-            }
-          } else {
-            writeJsonLog({
-              message: "plane_webhook_omp_skipped",
-              deliveryId,
-              reason: "runner_not_configured",
-            });
-
-            ompResponse = { requested: true, started: false };
-          }
-        }
+        const ompResponse = await runOmpForWebhook({
+          deliveryId,
+          envelope,
+          decision: ompDecision,
+          runner: options.ompRunner,
+        });
 
         await maybeReadProjectPagesForIssueWebhook({
           store: options.projectPagesStore,
@@ -110,7 +180,7 @@ export const createPlaneWebhookApp = (options: PlaneWebhookAppOptions) =>
           deliveryId,
           event: envelope.event,
           action: envelope.action,
-          ...(ompDecision.matched ? { omp: ompResponse } : {}),
+          ...(ompResponse.requested ? { omp: ompResponse } : {}),
         });
       },
       {

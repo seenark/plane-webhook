@@ -1,20 +1,30 @@
-export * from "./plane-webhook";
-
 import {
-  ModelRegistry,
-  SessionManager,
-  createAgentSession,
-  discoverAuthStorage,
   type AgentSessionEvent,
   type CreateAgentSessionOptions,
   type CustomTool,
+  createAgentSession,
+  discoverAuthStorage,
+  ModelRegistry,
+  SessionManager,
 } from "@oh-my-pi/pi-coding-agent";
 import {
   createPlaneWebhookOmpPrompt,
-  type OmpPlaneWebhookRunner,
   type OmpPlaneWebhookRunInput,
+  type OmpPlaneWebhookRunner,
   type OmpPlaneWebhookRunResult,
 } from "./plane-webhook";
+
+// biome-ignore lint/performance/noBarrelFile: plan requires root re-exports for package consumers.
+export {
+  type CreatePlaneOmpToolsOptions,
+  createPlaneApiClient,
+  createPlaneOmpTools,
+  type PlaneApiClient,
+  type PlaneApiClientOptions,
+  type PlaneApiMethod,
+  type PlaneApiRequestInput,
+  type PlaneApiResponseDetails,
+} from "./plane-tools";
 
 interface OmpPlaneWebhookSession {
   dispose(): Promise<void>;
@@ -32,8 +42,8 @@ export type OmpPlaneWebhookSessionFactory =
 
 export interface CreateOmpPlaneWebhookRunnerOptions {
   createSession?: OmpPlaneWebhookSessionFactory;
-  cwd?: string;
   customTools?: CustomTool[];
+  cwd?: string;
   systemPrompt?: CreateAgentSessionOptions["systemPrompt"];
   thinkingLevel?: CreateAgentSessionOptions["thinkingLevel"];
 }
@@ -74,7 +84,7 @@ const createDefaultSessionFactory = (
       systemPrompt: options.systemPrompt,
       customTools: options.customTools ?? [],
       cwd: options.cwd ?? process.cwd(),
-      enableLsp: false,
+      enableLsp: true,
       enableMCP: false,
     });
 
@@ -98,7 +108,7 @@ export const createOmpPlaneWebhookRunner = (
       const prompt = createPlaneWebhookOmpPrompt(input);
       const { session, modelFallbackMessage } = await createSession();
       let text = "";
-      let unsubscribe = () => {};
+      let unsubscribe: () => void = () => undefined;
 
       try {
         unsubscribe = session.subscribe((event) => {

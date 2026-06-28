@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import {
   createPlaneWebhookOmpPrompt,
-  shouldStartOmpForPlaneWebhook,
   type PlaneWebhookAgentTriggerEnvelope,
+  shouldStartOmpForPlaneWebhook,
 } from "./plane-webhook";
 
 const createEnvelope = (
@@ -58,30 +58,58 @@ describe("shouldStartOmpForPlaneWebhook", () => {
     });
   });
 
-  it("matches an agent actor", () => {
+  it("matches an agent assignee by display name", () => {
     const decision = shouldStartOmpForPlaneWebhook(
       createEnvelope({
+        data: {
+          assignees: [
+            {
+              id: "853c53cb-c698-4791-b809-6a8750420af7",
+              first_name: "agent",
+              last_name: "",
+              email: "agent@a.com",
+              display_name: "agent",
+            },
+          ],
+          description_stripped: "say hi",
+        },
+        activity: { actor: { display_name: "a" } },
+      })
+    );
+
+    expect(decision).toEqual({
+      matched: true,
+      reasons: ["agent_assignee"],
+    });
+  });
+
+  it("does not match an agent actor without an agent mention or assignee", () => {
+    const decision = shouldStartOmpForPlaneWebhook(
+      createEnvelope({
+        data: { description_stripped: "say hi", assignees: [] },
         activity: { actor: { display_name: "agent" } },
       })
     );
 
     expect(decision).toEqual({
-      matched: true,
-      reasons: ["agent_actor"],
+      matched: false,
+      reasons: [],
     });
   });
 
-  it("returns reasons in mention then actor order", () => {
+  it("returns reasons in mention then assignee order", () => {
     const decision = shouldStartOmpForPlaneWebhook(
       createEnvelope({
-        data: { description: "@agent" },
-        activity: { actor: "agent" },
+        data: {
+          description: "@agent",
+          assignees: [{ display_name: "agent" }],
+        },
       })
     );
 
     expect(decision).toEqual({
       matched: true,
-      reasons: ["agent_mention", "agent_actor"],
+      reasons: ["agent_mention", "agent_assignee"],
     });
   });
 
@@ -100,24 +128,39 @@ describe("shouldStartOmpForPlaneWebhook", () => {
 describe("createPlaneWebhookOmpPrompt", () => {
   it("includes the delivery id, reasons, and webhook fields", () => {
     const envelope = createEnvelope({
-      data: { description: "please ask @agent to review this" },
-      activity: { actor: { display_name: "agent" } },
+      data: {
+        description: "please ask @agent to review this",
+        assignees: [{ display_name: "agent" }],
+      },
+      activity: { actor: { display_name: "reviewer" } },
     });
     const prompt = createPlaneWebhookOmpPrompt({
       deliveryId: "44444444-4444-4444-8444-444444444444",
       decision: {
         matched: true,
-        reasons: ["agent_mention", "agent_actor"],
+        reasons: ["agent_mention", "agent_assignee"],
       },
       envelope,
     });
 
-    expect(prompt).toContain("Delivery ID: 44444444-4444-4444-8444-444444444444");
-    expect(prompt).toContain("Trigger reasons: agent_mention, agent_actor");
+    expect(prompt).toContain(
+      "Delivery ID: 44444444-4444-4444-8444-444444444444"
+    );
+    expect(prompt).toContain("Trigger reasons: agent_mention, agent_assignee");
     expect(prompt).toContain('"event": "issue"');
     expect(prompt).toContain('"action": "created"');
-    expect(prompt).toContain('"webhookId": "11111111-1111-4111-8111-111111111111"');
-    expect(prompt).toContain('"workspaceId": "22222222-2222-4222-8222-222222222222"');
+    expect(prompt).toContain(
+      '"webhookId": "11111111-1111-4111-8111-111111111111"'
+    );
+    expect(prompt).toContain(
+      '"workspaceId": "22222222-2222-4222-8222-222222222222"'
+    );
     expect(prompt).toContain('"workspaceSlug": "demo"');
+    expect(prompt).toContain(
+      "Acknowledge the event, summarize what work appears to be requested, and use the configured Plane tools when more Plane context is needed. Do not modify repository files or spawn subagents. Only use write-capable Plane tools when the webhook explicitly asks for a Plane mutation."
+    );
+    expect(prompt).not.toContain(
+      "Do not modify files, call external services, or spawn subagents."
+    );
   });
 });

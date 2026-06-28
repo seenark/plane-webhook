@@ -16,6 +16,11 @@ export const env = createEnv({
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    PLANE_WEBHOOK_READ_PROJECT_PAGES: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    PLANE_POSTGRES_DATABASE_URL: z.url().optional(),
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("development"),

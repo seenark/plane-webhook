@@ -22,6 +22,7 @@
       "name": "plane-webhook-receiver",
       "dependencies": {
         "@plane-webhook/env": "workspace:*",
+        "@plane-webhook/plane-postgres": "workspace:*",
         "elysia": "^1.4.28",
         "zod": "catalog:",
       },
@@ -113,6 +114,19 @@
       "devDependencies": {
         "@plane-webhook/config": "workspace:*",
         "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/plane-postgres": {
+      "name": "@plane-webhook/plane-postgres",
+      "dependencies": {
+        "pg": "^8.17.1",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@plane-webhook/config": "workspace:*",
+        "@types/bun": "catalog:",
+        "@types/pg": "^8.16.0",
         "typescript": "catalog:",
       },
     },
@@ -318,6 +332,8 @@
     "@plane-webhook/db": ["@plane-webhook/db@workspace:packages/db"],
 
     "@plane-webhook/env": ["@plane-webhook/env@workspace:packages/env"],
+
+    "@plane-webhook/plane-postgres": ["@plane-webhook/plane-postgres@workspace:packages/plane-postgres"],
 
     "@plane-webhook/ui": ["@plane-webhook/ui@workspace:packages/ui"],
 

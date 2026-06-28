@@ -27,6 +27,38 @@ export const planeWebhookEnvelopeSchema = z.object({
 
 export type PlaneWebhookEnvelope = z.infer<typeof planeWebhookEnvelopeSchema>;
 
+export interface PlaneIssueProjectContext {
+  issueId: string;
+  projectId: string;
+}
+
+const planeIssueProjectContextSchema = z
+  .object({
+    id: z.uuid(),
+    project_id: z.uuid().optional(),
+    project: z.uuid().optional(),
+  })
+  .transform((value): PlaneIssueProjectContext | null => {
+    const projectId = value.project_id ?? value.project;
+
+    if (!projectId) {
+      return null;
+    }
+
+    return {
+      issueId: value.id,
+      projectId,
+    };
+  });
+
+export const getIssueProjectContext = (
+  data: unknown
+): PlaneIssueProjectContext | null => {
+  const parsed = planeIssueProjectContextSchema.safeParse(data);
+
+  return parsed.success ? parsed.data : null;
+};
+
 export const createPlaneSignature = (rawBody: string, secret: string): string =>
   createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
 

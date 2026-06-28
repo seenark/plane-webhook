@@ -1,0 +1,22 @@
+{
+  "name": "@plane-webhook/plane-postgres",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc -b",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "pg": "^8.17.1",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@plane-webhook/config": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/pg": "^8.16.0",
+    "typescript": "catalog:"
+  }
+}

@@ -16,6 +16,7 @@ export const env = createEnv({
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    PLANE_WEBHOOK_UI_ORIGIN: z.url().default("http://127.0.0.1:5173"),
     PLANE_WEBHOOK_READ_PROJECT_PAGES: z
       .enum(["true", "false"])
       .default("false")

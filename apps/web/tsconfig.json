@@ -1,17 +1,15 @@
 {
+  "extends": "@plane-webhook/config/tsconfig.base.json",
   "compilerOptions": {
-    "strict": true,
-    "esModuleInterop": true,
+    "strictNullChecks": true,
     "jsx": "react-jsx",
-    "target": "ESNext",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "skipLibCheck": true,
+    "lib": ["DOM", "DOM.Iterable", "ESNext"],
     "types": ["vite/client"],
-    "rootDirs": ["."],
+    "rootDirs": [".", "../../packages/ui/src"],
     "paths": {
       "@/*": ["./src/*"],
       "@plane-webhook/ui/*": ["../../packages/ui/src/*"]
     }
-  }
+  },
+  "exclude": ["src/**/*.test.ts"]
 }

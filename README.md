@@ -53,6 +53,8 @@ PLANE_WEBHOOK_SECRET=<secret copied from Plane webhook settings>
 PLANE_WEBHOOK_HOST=127.0.0.1
 PLANE_WEBHOOK_PORT=3001
 PLANE_WEBHOOK_LOG_PAYLOADS=false
+PLANE_WEBHOOK_UI_ORIGIN=http://127.0.0.1:5173
+PLANE_WEBHOOK_READ_PROJECT_PAGES=false
 
 # Optional: enables OMP's generic Plane /api/v1 tool
 PLANE_API_BASE_URL=https://plane.codesook.dev
@@ -62,7 +64,7 @@ PLANE_API_KEY=<Plane API key>
 PLANE_POSTGRES_DATABASE_URL=<Plane Postgres connection string>
 ```
 
-`PLANE_WEBHOOK_HOST`, `PLANE_WEBHOOK_PORT`, and `PLANE_WEBHOOK_LOG_PAYLOADS` are optional; the defaults are `127.0.0.1`, `3001`, and `false`.
+`PLANE_WEBHOOK_HOST`, `PLANE_WEBHOOK_PORT`, `PLANE_WEBHOOK_LOG_PAYLOADS`, and `PLANE_WEBHOOK_UI_ORIGIN` are optional; the defaults are `127.0.0.1`, `3001`, `false`, and `http://127.0.0.1:5173`.
 
 Start the receiver locally with:
 
@@ -70,11 +72,27 @@ Start the receiver locally with:
 bun run dev:plane-webhook
 ```
 
+Start the web UI in a second terminal with:
+
+```bash
+cd apps/web
+VITE_SERVER_URL=http://127.0.0.1:3001 bun run dev
+```
+
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173).
+
 Point Cloudflare Tunnel at `http://127.0.0.1:3001` unless you override the host or port.
 
 In Plane workspace settings, create a webhook URL at `https://<your-cloudflare-host>/webhooks/plane`, copy the generated secret into `PLANE_WEBHOOK_SECRET`, and choose the events to send.
 
-Current receiver behavior stops at acknowledgement plus structured logging only. Downstream automation will be added once the business behavior is defined.
+Receiver behavior:
+
+- `POST /webhooks/plane` verifies Plane signatures, validates payloads, returns `202`, and schedules any matching OMP run
+- `GET /omp/workers` returns the currently active OMP workers as JSON
+- `GET /omp/workers/stream` exposes the same active-worker state as an SSE stream for the web UI
+- The web UI shows queued/running OMP workers as cards
+- Clicking `Open stream` opens a read-only fullscreen dialog with live streamed output
+- When a worker finishes, its card disappears from the grid; if its dialog is still open, the final streamed text stays visible until closed
 
 ## UI Customization
 

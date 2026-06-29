@@ -4,6 +4,7 @@ import type {
   PlaneProjectPagesStore,
 } from "@plane-webhook/plane-postgres";
 import { createPlaneWebhookApp } from "./app";
+import { createOmpWorkerStore } from "./omp-workers";
 import { createPlaneSignature } from "./plane";
 
 const secret = "plane_wh_test_secret";
@@ -104,6 +105,20 @@ const createFakeProjectPagesStore = (
   };
 };
 
+const createCapturedScheduler = (): {
+  jobs: Array<() => Promise<void>>;
+  scheduleOmpJob: (job: () => Promise<void>) => void;
+} => {
+  const jobs: Array<() => Promise<void>> = [];
+
+  return {
+    jobs,
+    scheduleOmpJob: (job) => {
+      jobs.push(job);
+    },
+  };
+};
+
 describe("createPlaneWebhookApp", () => {
   it("returns service metadata for GET /", async () => {
     const app = createPlaneWebhookApp({
@@ -134,6 +149,120 @@ describe("createPlaneWebhookApp", () => {
     });
   });
 
+  it("creates, updates, and removes an active worker around an OMP job", async () => {
+    const rawBody = JSON.stringify({
+      event: "issue",
+      action: "created",
+      webhook_id: "11111111-1111-4111-8111-111111111111",
+      workspace_id: "22222222-2222-4222-8222-222222222222",
+      workspace_slug: "demo",
+      data: {
+        id: "33333333-3333-4333-8333-333333333333",
+        project_id: "55555555-5555-4555-8555-555555555555",
+        description: "please ask @agent to review this",
+      },
+      activity: { field: null },
+    });
+    const ompWorkerStore = createOmpWorkerStore({
+      createId: () => "worker-test-1",
+    });
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      scheduleOmpJob,
+      ompWorkerStore,
+      uiOrigin: "http://127.0.0.1:5173",
+      ompRunner: {
+        run: (input) => {
+          input.logEvent?.({
+            message: "plane_webhook_omp_session_event",
+            deliveryId: input.deliveryId,
+            eventType: "message_update",
+            content: "hello",
+          });
+          return Promise.resolve({
+            promptAccepted: true,
+            text: "hello",
+          });
+        },
+      },
+    });
+
+    const response = await app.handle(createSignedRequest(rawBody));
+
+    expect(response.status).toBe(202);
+    expect(ompWorkerStore.listWorkers()).toEqual([
+      {
+        id: "worker-test-1",
+        deliveryId: "44444444-4444-4444-8444-444444444444",
+        event: "issue",
+        action: "created",
+        reasons: ["agent_mention"],
+        status: "queued",
+        createdAt: expect.any(String),
+        text: "",
+        textLength: 0,
+      },
+    ]);
+    expect(jobs).toHaveLength(1);
+
+    await jobs[0]?.();
+
+    expect(ompWorkerStore.listWorkers()).toEqual([]);
+  });
+
+  it("serves active workers with origin-scoped CORS headers", async () => {
+    const ompWorkerStore = createOmpWorkerStore({
+      createId: () => "worker-test-1",
+      now: () => new Date("2026-06-29T00:00:00.000Z"),
+    });
+    const activeWorker = ompWorkerStore.startWorker({
+      deliveryId: "delivery-1",
+      event: "issue",
+      action: "created",
+      reasons: ["agent_mention"],
+    });
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      ompWorkerStore,
+      uiOrigin: "http://127.0.0.1:5173",
+    });
+
+    const allowedResponse = await app.handle(
+      new Request("http://localhost/omp/workers", {
+        headers: {
+          Origin: "http://127.0.0.1:5173",
+        },
+      })
+    );
+
+    expect(allowedResponse.status).toBe(200);
+    expect(await allowedResponse.json()).toEqual({
+      workers: [activeWorker],
+    });
+    expect(allowedResponse.headers.get("access-control-allow-origin")).toBe(
+      "http://127.0.0.1:5173"
+    );
+
+    const disallowedResponse = await app.handle(
+      new Request("http://localhost/omp/workers", {
+        headers: {
+          Origin: "http://localhost:4173",
+        },
+      })
+    );
+
+    expect(disallowedResponse.status).toBe(200);
+    expect(await disallowedResponse.json()).toEqual({
+      workers: [activeWorker],
+    });
+    expect(disallowedResponse.headers.has("access-control-allow-origin")).toBe(
+      false
+    );
+  });
+
   it("starts OMP for @agent mention deliveries", async () => {
     const rawBody = JSON.stringify({
       event: "issue",
@@ -143,11 +272,14 @@ describe("createPlaneWebhookApp", () => {
       workspace_slug: "demo",
       data: {
         id: "33333333-3333-4333-8333-333333333333",
+        project_id: "55555555-5555-4555-8555-555555555555",
         description: "please ask @agent to review this",
       },
       activity: { field: null },
     });
     const calls: unknown[] = [];
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
+    const { store } = createFakeProjectPagesStore();
     const ompRunner = {
       run: (input: unknown) => {
         calls.push(input);
@@ -161,11 +293,16 @@ describe("createPlaneWebhookApp", () => {
       secret,
       logPayloads: false,
       ompRunner,
+      projectPagesStore: store,
+      scheduleOmpJob,
     });
 
     let response: Response | undefined;
     const stdoutRecords = await captureStdout(async () => {
       response = await app.handle(createSignedRequest(rawBody));
+      expect(calls).toEqual([]);
+      expect(jobs).toHaveLength(1);
+      await jobs[0]?.();
     });
     const parsedLogs = parseStdoutRecords(stdoutRecords);
 
@@ -177,8 +314,7 @@ describe("createPlaneWebhookApp", () => {
       action: "created",
       omp: {
         requested: true,
-        started: true,
-        textLength: 3,
+        enqueued: true,
       },
     });
     expect(calls).toEqual([
@@ -192,6 +328,7 @@ describe("createPlaneWebhookApp", () => {
           workspace_slug: "demo",
           data: {
             id: "33333333-3333-4333-8333-333333333333",
+            project_id: "55555555-5555-4555-8555-555555555555",
             description: "please ask @agent to review this",
           },
           activity: { field: null },
@@ -200,11 +337,31 @@ describe("createPlaneWebhookApp", () => {
           matched: true,
           reasons: ["agent_mention"],
         },
+        projectPages: {
+          status: "read",
+          issueId: "33333333-3333-4333-8333-333333333333",
+          projectId: "55555555-5555-4555-8555-555555555555",
+          workspaceSlug: "demo",
+          targetPageNames: ["PROJECT", "BUDGET_TIMELINE"],
+          documents: [
+            {
+              name: "PROJECT",
+              found: false,
+              page: null,
+            },
+            {
+              name: "BUDGET_TIMELINE",
+              found: false,
+              page: null,
+            },
+          ],
+        },
+        logEvent: expect.any(Function),
       },
     ]);
     expect(
       parsedLogs.some(
-        (record) => record.message === "plane_webhook_omp_start_requested"
+        (record) => record.message === "plane_webhook_omp_job_started"
       )
     ).toBe(true);
     expect(
@@ -237,9 +394,11 @@ describe("createPlaneWebhookApp", () => {
       activity: { actor: { display_name: "a" } },
     });
     const calls: unknown[] = [];
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
+      scheduleOmpJob,
       ompRunner: {
         run: (input: unknown) => {
           calls.push(input);
@@ -261,16 +420,25 @@ describe("createPlaneWebhookApp", () => {
       action: "created",
       omp: {
         requested: true,
-        started: true,
-        textLength: 3,
+        enqueued: true,
       },
     });
+    expect(calls).toEqual([]);
+    expect(jobs).toHaveLength(1);
+
+    await jobs[0]?.();
+
     expect(calls).toEqual([
       expect.objectContaining({
         decision: {
           matched: true,
           reasons: ["agent_assignee"],
         },
+        projectPages: {
+          status: "skipped",
+          reason: "project_pages_store_not_configured",
+        },
+        logEvent: expect.any(Function),
       }),
     ]);
   });
@@ -296,11 +464,18 @@ describe("createPlaneWebhookApp", () => {
       },
       activity: { actor: { display_name: "agent" } },
     });
-    const app = createPlaneWebhookApp({ secret, logPayloads: false });
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      scheduleOmpJob,
+    });
 
     let response: Response | undefined;
     const stdoutRecords = await captureStdout(async () => {
       response = await app.handle(createSignedRequest(rawBody));
+      expect(jobs).toHaveLength(1);
+      await jobs[0]?.();
     });
     const parsedLogs = parseStdoutRecords(stdoutRecords);
 
@@ -333,9 +508,11 @@ describe("createPlaneWebhookApp", () => {
       },
       activity: { field: null },
     });
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
+      scheduleOmpJob,
       ompRunner: {
         run: () => Promise.reject(new Error("omp unavailable")),
       },
@@ -344,6 +521,8 @@ describe("createPlaneWebhookApp", () => {
     let response: Response | undefined;
     const stdoutRecords = await captureStdout(async () => {
       response = await app.handle(createSignedRequest(rawBody));
+      expect(jobs).toHaveLength(1);
+      await jobs[0]?.();
     });
     const failedLog = parseStdoutRecords(stdoutRecords).find(
       (record) => record.message === "plane_webhook_omp_failed"
@@ -357,7 +536,7 @@ describe("createPlaneWebhookApp", () => {
       action: "created",
       omp: {
         requested: true,
-        started: false,
+        enqueued: true,
       },
     });
     expect(failedLog).toEqual({
@@ -528,15 +707,19 @@ describe("createPlaneWebhookApp", () => {
         ]);
       },
     });
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
 
     let response: Response | undefined;
     const stdoutRecords = await captureStdout(async () => {
       response = await app.handle(createSignedRequest(issueCreatedBody));
+      expect(jobs).toHaveLength(1);
+      await jobs[0]?.();
     });
 
     expect(response?.status).toBe(202);
@@ -581,17 +764,26 @@ describe("createPlaneWebhookApp", () => {
       '{"name":"BUDGET_TIMELINE","found":false,"page":null}'
     );
   });
+
   it("reads project pages after an issue creation webhook", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
 
     const response = await app.handle(createSignedRequest(issueCreatedBody));
 
     expect(response.status).toBe(202);
+    expect(listCalls).toEqual([]);
+    expect(updateCalls).toEqual([]);
+    expect(jobs).toHaveLength(1);
+
+    await jobs[0]?.();
+
     expect(listCalls).toEqual([
       {
         projectId: "55555555-5555-4555-8555-555555555555",
@@ -603,10 +795,12 @@ describe("createPlaneWebhookApp", () => {
 
   it("accepts issue webhooks when project context is missing", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
     const rawBody = JSON.stringify({
       event: "issue",
@@ -623,6 +817,8 @@ describe("createPlaneWebhookApp", () => {
     let response: Response | undefined;
     const stdoutRecords = await captureStdout(async () => {
       response = await app.handle(createSignedRequest(rawBody));
+      expect(jobs).toHaveLength(1);
+      await jobs[0]?.();
     });
     const skippedLog = parseStdoutRecords(stdoutRecords).find(
       (record) => record.message === "plane_project_pages_skipped"
@@ -645,15 +841,19 @@ describe("createPlaneWebhookApp", () => {
         return Promise.reject(new Error("database unavailable"));
       },
     });
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
 
     let response: Response | undefined;
     const stdoutRecords = await captureStdout(async () => {
       response = await app.handle(createSignedRequest(issueCreatedBody));
+      expect(jobs).toHaveLength(1);
+      await jobs[0]?.();
     });
     const failedLog = parseStdoutRecords(stdoutRecords).find(
       (record) => record.message === "plane_project_pages_read_failed"
@@ -678,10 +878,12 @@ describe("createPlaneWebhookApp", () => {
 
   it("does not read project pages for non-issue events", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
     const rawBody = JSON.stringify({
       event: "project",
@@ -698,14 +900,22 @@ describe("createPlaneWebhookApp", () => {
     expect(response.status).toBe(202);
     expect(listCalls).toEqual([]);
     expect(updateCalls).toEqual([]);
+    expect(jobs).toHaveLength(1);
+
+    await jobs[0]?.();
+
+    expect(listCalls).toEqual([]);
+    expect(updateCalls).toEqual([]);
   });
 
   it("does not read project pages for issue actions other than create or created", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
     const rawBody = JSON.stringify({
       event: "issue",
@@ -725,14 +935,21 @@ describe("createPlaneWebhookApp", () => {
     expect(response.status).toBe(202);
     expect(listCalls).toEqual([]);
     expect(updateCalls).toEqual([]);
-  });
+    expect(jobs).toHaveLength(1);
 
+    await jobs[0]?.();
+
+    expect(listCalls).toEqual([]);
+    expect(updateCalls).toEqual([]);
+  });
   it("accepts issue create action and reads project pages", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
+    const { jobs, scheduleOmpJob } = createCapturedScheduler();
     const app = createPlaneWebhookApp({
       secret,
       logPayloads: false,
       projectPagesStore: store,
+      scheduleOmpJob,
     });
     const rawBody = JSON.stringify({
       event: "issue",
@@ -750,6 +967,12 @@ describe("createPlaneWebhookApp", () => {
     const response = await app.handle(createSignedRequest(rawBody));
 
     expect(response.status).toBe(202);
+    expect(listCalls).toEqual([]);
+    expect(updateCalls).toEqual([]);
+    expect(jobs).toHaveLength(1);
+
+    await jobs[0]?.();
+
     expect(listCalls).toEqual([
       {
         projectId: "55555555-5555-4555-8555-555555555555",

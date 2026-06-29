@@ -2,11 +2,12 @@
 
 คู่มือนี้เอาไว้ทดสอบแบบ manual ว่า Plane ยิง webhook มาอย่างไร, receiver รับได้ไหม, และมีข้อมูลอะไรเข้ามาบ้าง
 
-> ตอนนี้ receiver ตัวนี้ **acknowledgement + structured logging only**
+> ตอนนี้ receiver ตัวนี้มีทั้ง **structured logging** และ **read-only OMP worker UI**
 > - รับ `POST /webhooks/plane`
 > - ตรวจ HMAC จาก `X-Plane-Signature`
 > - validate payload
 > - log ข้อมูลลง stdout
+> - expose `GET /omp/workers` และ `GET /omp/workers/stream` สำหรับ UI
 > - ตอบกลับ `202`
 
 ---
@@ -20,6 +21,7 @@ PLANE_WEBHOOK_SECRET=<secret ที่ copy มาจาก Plane webhook settin
 PLANE_WEBHOOK_HOST=127.0.0.1
 PLANE_WEBHOOK_PORT=3001
 PLANE_WEBHOOK_LOG_PAYLOADS=true
+PLANE_WEBHOOK_UI_ORIGIN=http://127.0.0.1:5173
 PLANE_WEBHOOK_READ_PROJECT_PAGES=true
 PLANE_POSTGRES_DATABASE_URL=<Plane Postgres connection string>
 PLANE_API_BASE_URL=https://plane.codesook.dev
@@ -33,6 +35,8 @@ PLANE_API_KEY=<Plane API key>
 > ถ้า `PLANE_WEBHOOK_LOG_PAYLOADS=false` จะเห็นเฉพาะ metadata หลัก และ **จะไม่เห็น** เนื้อหา `data` / `activity`
 >
 > เปิด `PLANE_WEBHOOK_READ_PROJECT_PAGES=true` เฉพาะตอนที่ receiver ต่อถึง Plane Postgres ได้เท่านั้น; ถ้ายังไม่พร้อมให้ปล่อยเป็น `false` แล้ว receiver จะ log เฉพาะ metadata ของ webhook ตามเดิม
+>
+> เปิด `PLANE_WEBHOOK_UI_ORIGIN` ให้ตรงกับ frontend origin ที่จะใช้เปิด dashboard; default คือ `http://127.0.0.1:5173`
 ---
 
 ## 2) เปิด receiver บน local
@@ -49,12 +53,30 @@ bun run dev:plane-webhook
 Plane webhook receiver listening on http://127.0.0.1:3001
 ```
 
-ให้เปิด terminal นี้ค้างไว้ เพราะ webhook ที่เข้ามาจะถูกพิมพ์ลง stdout ที่นี่
+ให้เปิด terminal นี้ค้างไว้ เพราะ webhook ที่เข้ามาและ OMP lifecycle log จะถูกพิมพ์ลง stdout ที่นี่
 
 ---
 
-## 3) เช็คว่า local receiver ตอบได้ก่อน
+## 3) เปิด read-only OMP worker UI
 
+ในอีก terminal หนึ่ง:
+
+```bash
+cd apps/web
+VITE_SERVER_URL=http://127.0.0.1:3001 bun run dev
+```
+
+จากนั้นเปิด:
+
+```text
+http://127.0.0.1:5173
+```
+
+หน้านี้จะแสดง worker cards เฉพาะตอนที่ webhook นั้น trigger OMP จริง เช่นมี `@agent` หรือ assignee เป็น agent
+
+---
+
+## 4) เช็คว่า local receiver ตอบได้ก่อน
 ในอีก terminal หนึ่ง:
 
 ```bash
@@ -77,7 +99,7 @@ HTTP/1.1 200 OK
 
 ---
 
-## 4) เตรียม Cloudflare Tunnel
+## 5) เตรียม Cloudflare Tunnel
 
 คุณจะ setup tunnel เอง โดย target ควรชี้มาที่:
 
@@ -93,7 +115,7 @@ https://<your-cloudflare-host>/webhooks/plane
 
 ---
 
-## 5) ตั้งค่า webhook ใน Plane
+## 6) ตั้งค่า webhook ใน Plane
 
 ไปที่ Plane workspace settings แล้ว:
 
@@ -107,7 +129,7 @@ https://<your-cloudflare-host>/webhooks/plane
 
 ---
 
-## 6) ยิง event จาก Plane แบบ manual
+## 7) ยิง event จาก Plane แบบ manual
 
 หลังตั้งค่า webhook แล้ว ให้ไปทำ action ใน Plane ที่แน่ใจว่าจะ trigger event เช่น:
 
@@ -118,11 +140,17 @@ https://<your-cloudflare-host>/webhooks/plane
 - สร้าง/แก้ module
 - เพิ่ม comment ใน issue
 
-ทุกครั้งที่ Plane ยิง webhook สำเร็จ ตัว receiver จะพิมพ์ log JSON ออกมาหนึ่งบรรทัด
+ถ้า payload นี้มี `@agent` หรือ agent assignee:
+- receiver จะตอบ `202`
+- หน้า `http://127.0.0.1:5173` จะมี card ใหม่โผล่ขึ้นมา
+- กด `Open stream` เพื่อดูข้อความที่ stream แบบ real time
+- เมื่อ worker จบหรือ fail card จะหายจาก grid
+
+ทุกครั้งที่ Plane ยิง webhook สำเร็จ ตัว receiver จะพิมพ์ log JSON ออกมาหนึ่งบรรทัด และถ้า OMP ถูก trigger จะมี lifecycle log เพิ่ม
 
 ---
 
-## 7) ดูว่า server ได้ข้อมูลอะไรบ้าง
+## 8) ดูว่า server ได้ข้อมูลอะไรบ้าง
 
 เมื่อ request ผ่าน signature + schema validation แล้ว จะเห็น log รูปแบบประมาณนี้:
 
@@ -174,7 +202,7 @@ https://<your-cloudflare-host>/webhooks/plane
 - ใน `plane_project_pages_read`, `found:false` และ `page:null` คือผลปกติเมื่อ project นั้นยังไม่มี document ชื่อนั้น; webhook ยังตอบ `202` ตามเดิม
 ---
 
-## 8) สิ่งที่ถือว่า “ผ่าน”
+## 9) สิ่งที่ถือว่า “ผ่าน”
 
 ถ้าทุกอย่างถูกต้อง:
 
@@ -182,6 +210,9 @@ https://<your-cloudflare-host>/webhooks/plane
 - tunnel จะ forward มาที่ `127.0.0.1:3001`
 - receiver จะ validate signature ผ่าน
 - terminal ของ receiver จะเห็น JSON log 1 บรรทัดต่อ 1 delivery
+- ถ้า webhook trigger OMP จะมี worker card บน `http://127.0.0.1:5173`
+- กด `Open stream` แล้วเห็นข้อความ stream เข้า dialog ได้
+- เมื่อ worker จบ card จะหายจาก grid ตาม state จริง
 - endpoint จะตอบกลับ:
 
 ```json
@@ -196,7 +227,7 @@ status code ที่ receiver ส่งกลับคือ:
 
 ---
 
-## 9) ถ้าไม่เห็น log ให้ไล่ทีละข้อ
+## 10) ถ้าไม่เห็น log หรือไม่เห็น worker card ให้ไล่ทีละข้อ
 
 ### กรณี 1: Plane บอกส่งไม่สำเร็จ
 ให้เช็ค:
@@ -209,7 +240,14 @@ status code ที่ receiver ส่งกลับคือ:
 - Plane ใช้ path `/webhooks/plane` ตรงไหม
 - tunnel route ไม่ได้ชี้ผิด path
 
-### กรณี 3: เข้า server แต่ถูก reject
+### กรณี 3: request เข้า receiver แต่หน้า UI ไม่ขึ้น card
+ให้เช็ค:
+- payload นี้ trigger OMP จริงไหม (`@agent` หรือ agent assignee)
+- frontend รันที่ `http://127.0.0.1:5173`
+- `VITE_SERVER_URL` ชี้ไป `http://127.0.0.1:3001`
+- `PLANE_WEBHOOK_UI_ORIGIN` ตรงกับ origin ของ frontend
+
+### กรณี 4: เข้า server แต่ถูก reject
 receiver นี้มี error หลัก ๆ แบบนี้:
 - `401 {"error":"invalid_signature"}` = secret ใน `.env` ไม่ตรงกับ secret ของ webhook ใน Plane
 - `400 {"error":"missing_delivery_id"}` = request ไม่มี `X-Plane-Delivery`
@@ -219,28 +257,27 @@ receiver นี้มี error หลัก ๆ แบบนี้:
 - `400 {"error":"event_header_mismatch"}` = header `X-Plane-Event` ไม่ตรงกับ `payload.event`
 - `415 {"error":"unsupported_media_type"}` = request ไม่ใช่ `application/json`
 
-สำหรับ Plane จริง ปัญหาที่เจอบ่อยสุดคือ `invalid_signature` เพราะ secret ไม่ตรง
-
+สำหรับ Plane จริง ปัญหาที่เจอบ่อยสุดคือ `invalid_signature`
 ---
 
-## 10) ทดสอบ local โดยไม่ต้องรอ Plane ก่อนก็ได้
+## 11) ทดสอบ local โดยไม่ต้องรอ Plane ก่อนก็ได้
 
 ถ้าอยากเช็คว่า receiver ฝั่ง local ทำงานครบก่อน สามารถยิง signed request เองได้
 
-### 10.1 สร้าง raw body
+### 11.1 สร้าง raw body
 
 ```bash
 BODY='{"event": "issue", "action": "created", "webhook_id": "11111111-1111-4111-8111-111111111111", "workspace_id": "22222222-2222-4222-8222-222222222222", "workspace_slug": "demo", "data": {"id": "33333333-3333-4333-8333-333333333333"}, "activity": {"field": null}}'
 ```
 
-### 10.2 สร้าง HMAC signature
+### 11.2 สร้าง HMAC signature
 
 ```bash
 SECRET='plane_wh_test_secret'
 SIGNATURE=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $2}')
 ```
 
-### 10.3 ยิงเข้า receiver
+### 11.3 ยิงเข้า receiver
 
 ```bash
 curl -i http://127.0.0.1:3001/webhooks/plane \
@@ -256,7 +293,7 @@ curl -i http://127.0.0.1:3001/webhooks/plane \
 
 ---
 
-## 11) ถ้าเป้าหมายคือ “อยากรู้ว่า Plane ส่งอะไรมา”
+## 12) ถ้าเป้าหมายคือ “อยากรู้ว่า Plane ส่งอะไรมา”
 
 ตอนนี้วิธีดูที่ตรงที่สุดคือ:
 
@@ -270,7 +307,7 @@ curl -i http://127.0.0.1:3001/webhooks/plane \
 
 ---
 
-## 12) หลังทดสอบเสร็จ
+## 13) หลังทดสอบเสร็จ
 
 ถ้าไม่อยากให้ payload หลุดเข้า log ต่อ:
 

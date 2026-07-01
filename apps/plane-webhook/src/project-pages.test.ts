@@ -4,7 +4,8 @@ import type {
   PlaneProjectPagesStore,
 } from "@plane-webhook/plane-postgres";
 import {
-  maybeReadProjectPagesForIssueWebhook,
+  type ProjectPagesReadResult,
+  readProjectPagesForIssueWebhook,
   selectTargetProjectPageDocuments,
 } from "./project-pages";
 
@@ -129,16 +130,35 @@ describe("selectTargetProjectPageDocuments", () => {
   });
 });
 
-describe("maybeReadProjectPagesForIssueWebhook", () => {
+describe("readProjectPagesForIssueWebhook", () => {
   it("reads pages for issue create webhooks", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
 
-    await maybeReadProjectPagesForIssueWebhook({
+    const result = await readProjectPagesForIssueWebhook({
       deliveryId: "44444444-4444-4444-8444-444444444444",
       envelope: issueEnvelope,
       store,
     });
 
+    expect(result).toEqual({
+      status: "read",
+      issueId: "33333333-3333-4333-8333-333333333333",
+      projectId: "55555555-5555-4555-8555-555555555555",
+      workspaceSlug: "demo",
+      targetPageNames: ["PROJECT", "BUDGET_TIMELINE"],
+      documents: [
+        {
+          name: "PROJECT",
+          found: false,
+          page: null,
+        },
+        {
+          name: "BUDGET_TIMELINE",
+          found: false,
+          page: null,
+        },
+      ],
+    });
     expect(listCalls).toEqual([
       {
         projectId: "55555555-5555-4555-8555-555555555555",
@@ -151,7 +171,7 @@ describe("maybeReadProjectPagesForIssueWebhook", () => {
   it("skips non-issue events", async () => {
     const { listCalls, store, updateCalls } = createFakeProjectPagesStore();
 
-    await maybeReadProjectPagesForIssueWebhook({
+    const result = await readProjectPagesForIssueWebhook({
       deliveryId: "44444444-4444-4444-8444-444444444444",
       envelope: {
         ...issueEnvelope,
@@ -160,8 +180,28 @@ describe("maybeReadProjectPagesForIssueWebhook", () => {
       store,
     });
 
+    expect(result).toEqual({
+      status: "skipped",
+      reason: "not_issue_create_webhook",
+    });
     expect(listCalls).toEqual([]);
     expect(updateCalls).toEqual([]);
+  });
+
+  it("returns skipped when the project pages store is not configured", async () => {
+    const stdoutRecords = await captureStdout(async () => {
+      const result = await readProjectPagesForIssueWebhook({
+        deliveryId: "44444444-4444-4444-8444-444444444444",
+        envelope: issueEnvelope,
+      });
+
+      expect(result).toEqual({
+        status: "skipped",
+        reason: "project_pages_store_not_configured",
+      });
+    });
+
+    expect(parseStdoutRecords(stdoutRecords)).toEqual([]);
   });
 
   it("logs read failures without throwing", async () => {
@@ -172,8 +212,9 @@ describe("maybeReadProjectPagesForIssueWebhook", () => {
       },
     });
 
+    let result: ProjectPagesReadResult | undefined;
     const stdoutRecords = await captureStdout(async () => {
-      await maybeReadProjectPagesForIssueWebhook({
+      result = await readProjectPagesForIssueWebhook({
         deliveryId: "44444444-4444-4444-8444-444444444444",
         envelope: issueEnvelope,
         store,
@@ -183,9 +224,16 @@ describe("maybeReadProjectPagesForIssueWebhook", () => {
       (record) => record.message === "plane_project_pages_read_failed"
     );
 
+    expect(result).toEqual({
+      status: "failed",
+      projectId: "55555555-5555-4555-8555-555555555555",
+      workspaceSlug: "demo",
+      error: "database unavailable",
+    });
     expect(failedLog).toEqual({
       message: "plane_project_pages_read_failed",
       deliveryId: "44444444-4444-4444-8444-444444444444",
+      status: "failed",
       projectId: "55555555-5555-4555-8555-555555555555",
       workspaceSlug: "demo",
       error: "database unavailable",

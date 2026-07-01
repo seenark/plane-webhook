@@ -3,7 +3,40 @@ import {
   createOmpPlaneWebhookRunner,
   type OmpPlaneWebhookSessionFactory,
 } from "./index";
-import type { OmpPlaneWebhookRunInput } from "./plane-webhook";
+import type {
+  OmpPlaneWebhookProjectPagesContext,
+  OmpPlaneWebhookRunInput,
+} from "./plane-webhook";
+
+const projectPages: OmpPlaneWebhookProjectPagesContext = {
+  status: "read",
+  issueId: "33333333-3333-4333-8333-333333333333",
+  projectId: "55555555-5555-4555-8555-555555555555",
+  workspaceSlug: "demo",
+  targetPageNames: ["PROJECT", "BUDGET_TIMELINE"],
+  documents: [
+    {
+      name: "PROJECT",
+      found: true,
+      page: {
+        id: "66666666-6666-4666-8666-666666666666",
+        name: "PROJECT",
+        descriptionHtml: "<p>Project plan</p>",
+        descriptionStripped: "Project plan",
+        access: 0,
+        isLocked: false,
+        archivedAt: null,
+        createdAt: "2026-06-28T00:00:00.000Z",
+        updatedAt: "2026-06-28T01:00:00.000Z",
+      },
+    },
+    {
+      name: "BUDGET_TIMELINE",
+      found: false,
+      page: null,
+    },
+  ],
+};
 
 const runInput: OmpPlaneWebhookRunInput = {
   deliveryId: "44444444-4444-4444-8444-444444444444",
@@ -20,10 +53,12 @@ const runInput: OmpPlaneWebhookRunInput = {
     workspace_id: "22222222-2222-4222-8222-222222222222",
     workspace_slug: "demo",
   },
+  projectPages,
 };
 
 describe("createOmpPlaneWebhookRunner", () => {
-  it("prompts the session, collects text, and disposes it", async () => {
+  it("logs only assistant text deltas and disposes the session", async () => {
+    const eventLogs: Record<string, unknown>[] = [];
     const prompts: string[] = [];
     let disposed = false;
 
@@ -38,6 +73,12 @@ describe("createOmpPlaneWebhookRunner", () => {
           },
           prompt: (text: string) => {
             prompts.push(text);
+            listener?.({
+              type: "turn_end",
+              message: {
+                role: "assistant",
+              },
+            });
             listener?.({
               type: "message_update",
               assistantMessageEvent: {
@@ -57,15 +98,26 @@ describe("createOmpPlaneWebhookRunner", () => {
       });
     };
 
-    const result = await createOmpPlaneWebhookRunner({ createSession }).run(
-      runInput
-    );
+    const result = await createOmpPlaneWebhookRunner({ createSession }).run({
+      ...runInput,
+      logEvent: (record) => eventLogs.push(record),
+    });
 
     expect(result).toEqual({ promptAccepted: true, text: "ack" });
+    expect(eventLogs).toEqual([
+      {
+        message: "plane_webhook_omp_session_event",
+        deliveryId: "44444444-4444-4444-8444-444444444444",
+        eventType: "message_update",
+        content: "ack",
+      },
+    ]);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain(
       "Delivery ID: 44444444-4444-4444-8444-444444444444"
     );
+    expect(prompts[0]).toContain('"projectPages"');
+    expect(prompts[0]).toContain("Project plan");
     expect(disposed).toBe(true);
   });
 

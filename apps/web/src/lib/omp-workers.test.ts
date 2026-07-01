@@ -5,7 +5,9 @@ import {
   type OmpWorkersState,
 } from "./omp-workers";
 
-const baseWorker = (overrides: Partial<OmpWorkerSnapshot> = {}): OmpWorkerSnapshot => ({
+const baseWorker = (
+  overrides: Partial<OmpWorkerSnapshot> = {}
+): OmpWorkerSnapshot => ({
   id: "worker-1",
   deliveryId: "delivery-1",
   event: "issue",

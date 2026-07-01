@@ -263,6 +263,80 @@ describe("createPlaneWebhookApp", () => {
     );
   });
 
+  it("answers worker endpoint CORS preflight for the configured UI origin", async () => {
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      uiOrigin: "http://127.0.0.1:5173",
+    });
+
+    const allowedResponse = await app.handle(
+      new Request("http://localhost/omp/workers", {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://127.0.0.1:5173",
+          "Access-Control-Request-Method": "GET",
+          "Access-Control-Request-Headers": "content-type",
+        },
+      })
+    );
+
+    expect(allowedResponse.status).toBe(204);
+    expect(allowedResponse.headers.get("access-control-allow-origin")).toBe(
+      "http://127.0.0.1:5173"
+    );
+    expect(
+      allowedResponse.headers.get("access-control-allow-methods")
+    ).toContain("GET");
+    expect(
+      allowedResponse.headers.get("access-control-allow-headers")
+    ).toContain("content-type");
+
+    const disallowedResponse = await app.handle(
+      new Request("http://localhost/omp/workers", {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://localhost:4173",
+          "Access-Control-Request-Method": "GET",
+          "Access-Control-Request-Headers": "content-type",
+        },
+      })
+    );
+
+    expect(disallowedResponse.status).toBe(204);
+    expect(disallowedResponse.headers.has("access-control-allow-origin")).toBe(
+      false
+    );
+  });
+
+  it("serves worker SSE stream with CORS for the configured UI origin", async () => {
+    const app = createPlaneWebhookApp({
+      secret,
+      logPayloads: false,
+      uiOrigin: "http://127.0.0.1:5173",
+    });
+    const abortController = new AbortController();
+
+    const response = await app.handle(
+      new Request("http://localhost/omp/workers/stream", {
+        headers: {
+          Origin: "http://127.0.0.1:5173",
+        },
+        signal: abortController.signal,
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBe(
+      "http://127.0.0.1:5173"
+    );
+    expect(response.headers.get("content-type")).toBe(
+      "text/event-stream; charset=utf-8"
+    );
+
+    abortController.abort();
+  });
+
   it("starts OMP for @agent mention deliveries", async () => {
     const rawBody = JSON.stringify({
       event: "issue",
@@ -863,6 +937,7 @@ describe("createPlaneWebhookApp", () => {
     expect(failedLog).toEqual({
       message: "plane_project_pages_read_failed",
       deliveryId: "44444444-4444-4444-8444-444444444444",
+      status: "failed",
       projectId: "55555555-5555-4555-8555-555555555555",
       workspaceSlug: "demo",
       error: "database unavailable",

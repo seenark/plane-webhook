@@ -1,3 +1,4 @@
+import type { OmpPlaneWebhookProjectPagesContext } from "@plane-webhook/omp/plane-webhook";
 import type {
   PlaneProjectPage,
   PlaneProjectPagesStore,
@@ -37,21 +38,32 @@ export interface MaybeReadProjectPagesForIssueWebhookInput {
   store?: PlaneProjectPagesStore;
 }
 
-export const maybeReadProjectPagesForIssueWebhook = async ({
+export type ProjectPagesReadResult = OmpPlaneWebhookProjectPagesContext;
+
+export const readProjectPagesForIssueWebhook = async ({
   store,
   deliveryId,
   envelope,
-}: MaybeReadProjectPagesForIssueWebhookInput): Promise<void> => {
+}: MaybeReadProjectPagesForIssueWebhookInput): Promise<ProjectPagesReadResult> => {
   if (!store) {
-    return;
+    return {
+      status: "skipped",
+      reason: "project_pages_store_not_configured",
+    };
   }
 
   if (envelope.event !== "issue") {
-    return;
+    return {
+      status: "skipped",
+      reason: "not_issue_create_webhook",
+    };
   }
 
   if (envelope.action !== "create" && envelope.action !== "created") {
-    return;
+    return {
+      status: "skipped",
+      reason: "not_issue_create_webhook",
+    };
   }
 
   const issueProjectContext = getIssueProjectContext(envelope.data);
@@ -62,7 +74,11 @@ export const maybeReadProjectPagesForIssueWebhook = async ({
       deliveryId,
       reason: "missing_issue_project_context",
     });
-    return;
+
+    return {
+      status: "skipped",
+      reason: "missing_issue_project_context",
+    };
   }
 
   try {
@@ -70,23 +86,37 @@ export const maybeReadProjectPagesForIssueWebhook = async ({
       projectId: issueProjectContext.projectId,
       workspaceSlug: envelope.workspace_slug ?? null,
     });
-
-    writeJsonLog({
-      message: "plane_project_pages_read",
-      deliveryId,
+    const documents = selectTargetProjectPageDocuments(pages);
+    const result = {
+      status: "read" as const,
       issueId: issueProjectContext.issueId,
       projectId: issueProjectContext.projectId,
       workspaceSlug: envelope.workspace_slug ?? null,
       targetPageNames: TARGET_PROJECT_PAGE_NAMES,
-      documents: selectTargetProjectPageDocuments(pages),
-    });
-  } catch (error) {
+      documents,
+    };
+
     writeJsonLog({
-      message: "plane_project_pages_read_failed",
+      message: "plane_project_pages_read",
       deliveryId,
+      ...result,
+    });
+
+    return result;
+  } catch (error) {
+    const result = {
+      status: "failed" as const,
       projectId: issueProjectContext.projectId,
       workspaceSlug: envelope.workspace_slug ?? null,
       error: error instanceof Error ? error.message : "unknown_error",
+    };
+
+    writeJsonLog({
+      message: "plane_project_pages_read_failed",
+      deliveryId,
+      ...result,
     });
+
+    return result;
   }
 };

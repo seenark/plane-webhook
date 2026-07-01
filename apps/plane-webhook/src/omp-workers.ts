@@ -170,8 +170,7 @@ export const createOmpWorkerStore = (
 
 export const createOmpWorkersSseResponse = (
   store: OmpWorkerStore,
-  request: Request,
-  allowedOrigin: string
+  request: Request
 ): Response => {
   const stream = new ReadableStream<Uint8Array>({
     start: (controller) => {
@@ -187,17 +186,12 @@ export const createOmpWorkersSseResponse = (
     },
   });
 
-  const origin = request.headers.get("origin");
   const headers = new Headers({
     "Cache-Control": "no-cache, no-transform",
     Connection: "keep-alive",
     "Content-Type": "text/event-stream; charset=utf-8",
     "X-Accel-Buffering": "no",
   });
-
-  if (origin === allowedOrigin) {
-    headers.set("Access-Control-Allow-Origin", allowedOrigin);
-  }
 
   return new Response(stream, {
     headers,

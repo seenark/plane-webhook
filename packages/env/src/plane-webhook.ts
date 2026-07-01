@@ -5,7 +5,7 @@ import { z } from "zod";
 export const env = createEnv({
   server: {
     PLANE_WEBHOOK_SECRET: z.string().min(1),
-    PLANE_WEBHOOK_HOST: z.string().min(1).default("127.0.0.1"),
+    PLANE_WEBHOOK_HOST: z.string().min(1).default("localhost"),
     PLANE_WEBHOOK_PORT: z.coerce
       .number()
       .int()
@@ -16,7 +16,7 @@ export const env = createEnv({
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
-    PLANE_WEBHOOK_UI_ORIGIN: z.url().default("http://127.0.0.1:5173"),
+    PLANE_WEBHOOK_UI_ORIGIN: z.url().default("http://localhost:5170"),
     PLANE_WEBHOOK_READ_PROJECT_PAGES: z
       .enum(["true", "false"])
       .default("false")

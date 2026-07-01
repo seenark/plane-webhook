@@ -124,6 +124,13 @@ export const createOmpPlaneWebhookRunner = (
             return;
           }
 
+          input.logEvent?.({
+            message: "plane_webhook_omp_session_event",
+            deliveryId: input.deliveryId,
+            eventType: "message_update",
+            content: event.assistantMessageEvent.delta,
+          });
+
           text += event.assistantMessageEvent.delta;
         });
 

@@ -26,6 +26,19 @@
         "PLANE_POSTGRES_DATABASE_URL"
       ]
     },
+    "dev:pretty": {
+      "cache": false,
+      "persistent": true,
+      "env": [
+        "PLANE_WEBHOOK_SECRET",
+        "PLANE_WEBHOOK_HOST",
+        "PLANE_WEBHOOK_PORT",
+        "PLANE_WEBHOOK_LOG_PAYLOADS",
+        "PLANE_WEBHOOK_UI_ORIGIN",
+        "PLANE_WEBHOOK_READ_PROJECT_PAGES",
+        "PLANE_POSTGRES_DATABASE_URL"
+      ]
+    },
     "db:push": {
       "cache": false
     },

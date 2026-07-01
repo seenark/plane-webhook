@@ -4,12 +4,14 @@
   "main": "src/index.ts",
   "scripts": {
     "dev": "bun --env-file=.env run --watch src/index.ts",
+    "dev:pretty": "bun --env-file=.env run --watch src/index.ts | bun run src/pretty-logs.ts",
     "build": "tsdown",
     "check-types": "tsc -b",
     "start": "bun run dist/index.mjs",
     "test": "bun test"
   },
   "dependencies": {
+    "@elysiajs/cors": "^1.4.1",
     "@plane-webhook/env": "workspace:*",
     "@plane-webhook/omp": "workspace:*",
     "@plane-webhook/plane-postgres": "workspace:*",

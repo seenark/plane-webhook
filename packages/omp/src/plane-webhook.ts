@@ -1,3 +1,5 @@
+import type { PlaneProjectPage } from "@plane-webhook/plane-postgres";
+
 export interface PlaneWebhookAgentTriggerEnvelope {
   action: string;
   activity: unknown | null;
@@ -15,16 +17,60 @@ export interface PlaneWebhookOmpStartDecision {
   reasons: PlaneWebhookOmpStartReason[];
 }
 
+export type OmpPlaneWebhookProjectPagesSkipReason =
+  | "project_pages_store_not_configured"
+  | "not_issue_create_webhook"
+  | "missing_issue_project_context";
+
+export interface OmpPlaneWebhookProjectPageDocument {
+  found: boolean;
+  name: "PROJECT" | "BUDGET_TIMELINE";
+  page: PlaneProjectPage | null;
+}
+
+export interface OmpPlaneWebhookProjectPagesSkipped {
+  reason: OmpPlaneWebhookProjectPagesSkipReason;
+  status: "skipped";
+}
+
+export interface OmpPlaneWebhookProjectPagesRead {
+  documents: OmpPlaneWebhookProjectPageDocument[];
+  issueId: string;
+  projectId: string;
+  status: "read";
+  targetPageNames: readonly ["PROJECT", "BUDGET_TIMELINE"];
+  workspaceSlug: string | null;
+}
+
+export interface OmpPlaneWebhookProjectPagesFailed {
+  error: string;
+  projectId: string;
+  status: "failed";
+  workspaceSlug: string | null;
+}
+
+export type OmpPlaneWebhookProjectPagesContext =
+  | OmpPlaneWebhookProjectPagesSkipped
+  | OmpPlaneWebhookProjectPagesRead
+  | OmpPlaneWebhookProjectPagesFailed;
+
+export type OmpPlaneWebhookEventLogger = (
+  record: Record<string, unknown>
+) => void;
+
 export interface CreatePlaneWebhookOmpPromptInput {
   decision: PlaneWebhookOmpStartDecision;
   deliveryId: string;
   envelope: PlaneWebhookAgentTriggerEnvelope;
+  projectPages?: OmpPlaneWebhookProjectPagesContext;
 }
 
 export interface OmpPlaneWebhookRunInput {
   decision: PlaneWebhookOmpStartDecision;
   deliveryId: string;
   envelope: PlaneWebhookAgentTriggerEnvelope;
+  logEvent?: OmpPlaneWebhookEventLogger;
+  projectPages?: OmpPlaneWebhookProjectPagesContext;
 }
 
 export interface OmpPlaneWebhookRunResult {
@@ -201,11 +247,11 @@ export const shouldStartOmpForPlaneWebhook = (
 
   return createDecision(flags);
 };
-
 export const createPlaneWebhookOmpPrompt = ({
   decision,
   deliveryId,
   envelope,
+  projectPages,
 }: CreatePlaneWebhookOmpPromptInput): string => {
   const redactedEnvelope = {
     event: envelope.event,
@@ -215,13 +261,17 @@ export const createPlaneWebhookOmpPrompt = ({
     workspaceSlug: envelope.workspace_slug ?? null,
     data: envelope.data,
     activity: envelope.activity,
+    projectPages: projectPages ?? {
+      status: "skipped",
+      reason: "project_pages_store_not_configured",
+    },
   };
 
   return [
     "A Plane webhook matched the temporary @agent bootstrap trigger.",
     `Delivery ID: ${deliveryId}`,
     `Trigger reasons: ${decision.reasons.join(", ")}`,
-    "Acknowledge the event, summarize what work appears to be requested, and use the configured Plane tools when more Plane context is needed. Do not modify repository files or spawn subagents. Only use write-capable Plane tools when the webhook explicitly asks for a Plane mutation.",
+    "Acknowledge the event, summarize what work appears to be requested, and use the provided project page context before calling configured Plane tools for more context. Do not modify repository files or spawn subagents. Only use write-capable Plane tools when the webhook explicitly asks for a Plane mutation.",
     "Plane webhook envelope:",
     JSON.stringify(redactedEnvelope, null, 2),
   ].join("\n\n");

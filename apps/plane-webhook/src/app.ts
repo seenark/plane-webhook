@@ -1,3 +1,4 @@
+import { cors } from "@elysiajs/cors";
 import {
   type OmpPlaneWebhookRunner,
   type PlaneWebhookOmpStartDecision,
@@ -46,26 +47,8 @@ const scheduleOmpJobSoon: PlaneWebhookOmpJobScheduler = (job) => {
   });
 };
 
-const createReadOnlyCorsHeaders = (
-  request: Request,
-  allowedOrigin: string
-): Headers => {
+const createJsonResponse = (body: unknown): Response => {
   const headers = new Headers();
-  const requestOrigin = request.headers.get("origin");
-
-  if (requestOrigin === allowedOrigin) {
-    headers.set("Access-Control-Allow-Origin", allowedOrigin);
-  }
-
-  return headers;
-};
-
-const createJsonResponse = (
-  body: unknown,
-  request: Request,
-  allowedOrigin: string
-): Response => {
-  const headers = createReadOnlyCorsHeaders(request, allowedOrigin);
   headers.set("Content-Type", "application/json; charset=utf-8");
 
   return new Response(JSON.stringify(body), {
@@ -151,25 +134,25 @@ const runOmpForWebhookJob = async ({
     status: projectPagesResult.status,
     ...(projectPagesResult.status === "read"
       ? {
-          projectId: projectPagesResult.projectId,
-          workspaceSlug: projectPagesResult.workspaceSlug,
-          documents: projectPagesResult.documents.map((document) => ({
-            name: document.name,
-            found: document.found,
-            pageId: document.page?.id ?? null,
-            descriptionLength: document.page?.descriptionHtml.length ?? 0,
-          })),
-        }
+        projectId: projectPagesResult.projectId,
+        workspaceSlug: projectPagesResult.workspaceSlug,
+        documents: projectPagesResult.documents.map((document) => ({
+          name: document.name,
+          found: document.found,
+          pageId: document.page?.id ?? null,
+          descriptionLength: document.page?.descriptionHtml.length ?? 0,
+        })),
+      }
       : {}),
     ...(projectPagesResult.status === "skipped"
       ? { reason: projectPagesResult.reason }
       : {}),
     ...(projectPagesResult.status === "failed"
       ? {
-          projectId: projectPagesResult.projectId,
-          workspaceSlug: projectPagesResult.workspaceSlug,
-          error: projectPagesResult.error,
-        }
+        projectId: projectPagesResult.projectId,
+        workspaceSlug: projectPagesResult.workspaceSlug,
+        error: projectPagesResult.error,
+      }
       : {}),
   });
 
@@ -264,19 +247,22 @@ const runOmpForWebhookJob = async ({
 
 export const createPlaneWebhookApp = (options: PlaneWebhookAppOptions) => {
   const ompWorkerStore = options.ompWorkerStore ?? createOmpWorkerStore();
-  const uiOrigin = options.uiOrigin ?? "http://127.0.0.1:5173";
+  const uiOrigin = options.uiOrigin ?? "http://localhost:5170";
 
   return new Elysia()
+    .use(
+      cors({
+        origin: uiOrigin,
+        methods: ["GET", "POST", "OPTIONS"],
+        credentials: false,
+      })
+    )
     .get("/", () => ({ ok: true, service: "plane-webhook-receiver" }))
-    .get("/omp/workers", ({ request }) =>
-      createJsonResponse(
-        { workers: ompWorkerStore.listWorkers() },
-        request,
-        uiOrigin
-      )
+    .get("/omp/workers", () =>
+      createJsonResponse({ workers: ompWorkerStore.listWorkers() })
     )
     .get("/omp/workers/stream", ({ request }) =>
-      createOmpWorkersSseResponse(ompWorkerStore, request, uiOrigin)
+      createOmpWorkersSseResponse(ompWorkerStore, request)
     )
     .post(
       "/webhooks/plane",
@@ -306,11 +292,11 @@ export const createPlaneWebhookApp = (options: PlaneWebhookAppOptions) => {
         const ompDecision = shouldStartOmpForPlaneWebhook(envelope);
         const workerId = ompDecision.matched
           ? ompWorkerStore.startWorker({
-              deliveryId,
-              event: envelope.event,
-              action: envelope.action,
-              reasons: ompDecision.reasons,
-            }).id
+            deliveryId,
+            event: envelope.event,
+            action: envelope.action,
+            reasons: ompDecision.reasons,
+          }).id
           : undefined;
         const scheduleOmpJob = options.scheduleOmpJob ?? scheduleOmpJobSoon;
         const ompResponse: PlaneWebhookOmpResponse = ompDecision.matched

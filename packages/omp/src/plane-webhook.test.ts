@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   createPlaneWebhookOmpPrompt,
+  type OmpPlaneWebhookProjectPagesContext,
   type PlaneWebhookAgentTriggerEnvelope,
   shouldStartOmpForPlaneWebhook,
 } from "./plane-webhook";
@@ -17,6 +18,36 @@ const createEnvelope = (
   activity: null,
   ...overrides,
 });
+
+const projectPages: OmpPlaneWebhookProjectPagesContext = {
+  status: "read",
+  issueId: "33333333-3333-4333-8333-333333333333",
+  projectId: "55555555-5555-4555-8555-555555555555",
+  workspaceSlug: "demo",
+  targetPageNames: ["PROJECT", "BUDGET_TIMELINE"],
+  documents: [
+    {
+      name: "PROJECT",
+      found: true,
+      page: {
+        id: "66666666-6666-4666-8666-666666666666",
+        name: "PROJECT",
+        descriptionHtml: "<p>Project plan</p>",
+        descriptionStripped: "Project plan",
+        access: 0,
+        isLocked: false,
+        archivedAt: null,
+        createdAt: "2026-06-28T00:00:00.000Z",
+        updatedAt: "2026-06-28T01:00:00.000Z",
+      },
+    },
+    {
+      name: "BUDGET_TIMELINE",
+      found: false,
+      page: null,
+    },
+  ],
+};
 
 describe("shouldStartOmpForPlaneWebhook", () => {
   it("matches an @agent mention in data", () => {
@@ -141,6 +172,7 @@ describe("createPlaneWebhookOmpPrompt", () => {
         reasons: ["agent_mention", "agent_assignee"],
       },
       envelope,
+      projectPages,
     });
 
     expect(prompt).toContain(
@@ -156,11 +188,16 @@ describe("createPlaneWebhookOmpPrompt", () => {
       '"workspaceId": "22222222-2222-4222-8222-222222222222"'
     );
     expect(prompt).toContain('"workspaceSlug": "demo"');
+    expect(prompt).toContain('"projectPages": {');
+    expect(prompt).toContain('"status": "read"');
+    expect(prompt).toContain('"name": "PROJECT"');
+    expect(prompt).toContain('"descriptionHtml": "<p>Project plan</p>"');
+    expect(prompt).toContain('"name": "BUDGET_TIMELINE"');
     expect(prompt).toContain(
-      "Acknowledge the event, summarize what work appears to be requested, and use the configured Plane tools when more Plane context is needed. Do not modify repository files or spawn subagents. Only use write-capable Plane tools when the webhook explicitly asks for a Plane mutation."
+      "Acknowledge the event, summarize what work appears to be requested, and use the provided project page context before calling configured Plane tools for more context. Do not modify repository files or spawn subagents. Only use write-capable Plane tools when the webhook explicitly asks for a Plane mutation."
     );
     expect(prompt).not.toContain(
-      "Do not modify files, call external services, or spawn subagents."
+      "Acknowledge the event, summarize what work appears to be requested, and use the configured Plane tools when more Plane context is needed."
     );
   });
 });
